@@ -578,3 +578,209 @@
   .adm .o__details { display: grid !important; }
   .adm .o { break-inside: avoid; }
 }
+
+/* ===================================================================
+ * Calendar — /admin/kalender
+ * Month grid, six weeks deep. Each cell is a 7-column child of a grid
+ * that matches the weekday header row above. Tiles are white, hairline
+ * border, slightly elevated on hover. Weekend background is tinted so
+ * Sa/So read as different without a legend.
+ * =================================================================== */
+
+/* --- Header nav (prev / Heute / next) ------------------------------ */
+.adm .kal-nav {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: #fff; border: 1px solid var(--a-line);
+  padding: 4px;
+}
+.adm .kal-nav__btn {
+  display: inline-grid; place-items: center;
+  width: 36px; height: 36px;
+  color: var(--a-muted);
+  border-radius: 2px;
+  transition: background 120ms, color 120ms;
+}
+.adm .kal-nav__btn:hover {
+  background: var(--a-sand);
+  color: var(--a-ink);
+}
+.adm .kal-nav__today {
+  padding: 0 14px; height: 36px;
+  display: inline-flex; align-items: center;
+  font-size: 13px; font-weight: 600;
+  color: var(--a-ink); letter-spacing: 0.02em;
+  border-left: 1px solid var(--a-line);
+  border-right: 1px solid var(--a-line);
+}
+.adm .kal-nav__today:hover { color: var(--a-accent); }
+
+/* --- Legend -------------------------------------------------------- */
+.adm .kal-legend {
+  display: flex; flex-wrap: wrap; gap: 16px 20px;
+  margin: 0 0 14px;
+  font-size: 12px; color: var(--a-muted);
+  letter-spacing: 0.02em;
+}
+.adm .kal-legend__item {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.adm .kal-dot {
+  width: 10px; height: 10px; border-radius: 999px;
+  display: inline-block; flex: 0 0 auto;
+}
+.adm .kal-dot--am { background: #D59A2E; }      /* amber — morning sun */
+.adm .kal-dot--pm { background: #2E6DB4; }      /* blue — late afternoon */
+.adm .kal-dot--event { background: var(--a-accent); }
+
+/* --- Grid shell ---------------------------------------------------- */
+.adm .kal {
+  background: #fff;
+  border: 1px solid var(--a-line);
+}
+.adm .kal__dows {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  background: var(--a-sand);
+  border-bottom: 1px solid var(--a-line);
+}
+.adm .kal__dows > span {
+  padding: 10px 0;
+  text-align: center;
+  font-size: 11px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--a-muted);
+}
+/* Weekend dow labels pick up a hair of accent. */
+.adm .kal__dows > span:nth-child(6),
+.adm .kal__dows > span:nth-child(7) {
+  color: var(--a-ink);
+}
+.adm .kal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(118px, 1fr);
+}
+
+/* --- Day cell ------------------------------------------------------ */
+.adm .kal__cell {
+  position: relative;
+  display: flex; flex-direction: column;
+  padding: 8px 10px 10px;
+  border-right: 1px solid var(--a-hair);
+  border-bottom: 1px solid var(--a-hair);
+  background: #fff;
+  color: var(--a-ink);
+  transition: background 120ms, box-shadow 120ms;
+}
+/* Trim the trailing borders on the last row/column so the outer
+   .kal border is the only visible edge. */
+.adm .kal__grid > .kal__cell:nth-child(7n) { border-right: 0; }
+.adm .kal__grid > .kal__cell:nth-last-child(-n + 7) { border-bottom: 0; }
+
+.adm .kal__cell.is-weekend {
+  background: #FBF7F0;
+}
+.adm .kal__cell.is-muted .kal__date {
+  color: color-mix(in oklab, var(--a-muted) 55%, transparent);
+}
+.adm .kal__cell.is-muted.is-weekend {
+  background: #F7F3EB;
+}
+
+/* Clickable cells (either has orders or is today) lift on hover. */
+a.kal__cell:hover {
+  background: var(--a-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--a-accent);
+  z-index: 1;
+}
+a.kal__cell:hover .kal__count {
+  background: var(--a-accent);
+  color: #fff;
+}
+a.kal__cell:focus-visible {
+  outline: 2px solid var(--a-accent);
+  outline-offset: -2px;
+}
+
+/* --- Cell header: day number + count badge ------------------------- */
+.adm .kal__cell-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.adm .kal__date {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--a-display);
+  font-weight: 400;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--a-ink);
+}
+.adm .kal__today-dot {
+  width: 6px; height: 6px; border-radius: 999px;
+  background: var(--a-accent);
+  display: inline-block;
+}
+.adm .kal__cell.is-today .kal__date {
+  color: var(--a-accent);
+  font-weight: 600;
+}
+.adm .kal__count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 22px; padding: 0 7px;
+  background: var(--a-sand);
+  color: var(--a-ink);
+  font-size: 12px; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border-radius: 999px;
+  transition: background 120ms, color 120ms;
+}
+
+/* --- Per-tour rows inside the cell --------------------------------- */
+.adm .kal__tours {
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 12px; color: var(--a-muted);
+  line-height: 1.25;
+}
+.adm .kal__tour {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  gap: 6px;
+}
+.adm .kal__tour-label {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.adm .kal__tour-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--a-ink);
+}
+.adm .kal__tour--other {
+  grid-template-columns: 1fr auto;
+  color: color-mix(in oklab, var(--a-muted) 85%, transparent);
+}
+
+/* --- Empty cells: fade to the muted palette so they don't shout --- */
+.adm .kal__cell.is-empty { background: #fff; }
+.adm .kal__cell.is-empty.is-weekend { background: #FBF7F0; }
+.adm .kal__cell.is-muted.is-empty { background: var(--a-bg); }
+
+/* --- Mobile --------------------------------------------------------- */
+@media (max-width: 900px) {
+  .adm .kal-nav__today { padding: 0 10px; font-size: 12px; }
+  .adm .kal__grid { grid-auto-rows: minmax(76px, 1fr); }
+  .adm .kal__cell { padding: 6px 7px 7px; }
+  .adm .kal__date { font-size: 15px; }
+  .adm .kal__count { min-width: 20px; height: 20px; font-size: 11px; }
+  .adm .kal__cell-head { margin-bottom: 4px; }
+  .adm .kal__tours { font-size: 0; gap: 3px; }
+  /* On phones each day shows coloured dots + numeric counts only — the
+     labels are hidden to save horizontal space but the breakdown is
+     still legible. */
+  .adm .kal__tour-label { display: none; }
+  .adm .kal__tour-count { font-size: 11px; }
+  .adm .kal__tour { grid-template-columns: 10px auto; gap: 4px; }
+  .adm .kal__tour--other { grid-template-columns: auto; }
+  .adm .kal-legend { font-size: 11px; gap: 10px 14px; }
+}

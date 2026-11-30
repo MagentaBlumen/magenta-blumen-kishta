@@ -1,5 +1,5 @@
 import "server-only";
-import { asc, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { customer, customerAddress } from "@/db/schema/customer";
 import { order } from "@/db/schema/order";
@@ -17,8 +17,12 @@ export type CustomerListRow = {
 
 /**
  * Admin customer list. Optional text filter against name / email /
- * phone (case-insensitive). Anonymised accounts are included but the
- * list UI dims them.
+ * phone (case-insensitive). Anonymised rows (`anonymised_at IS NOT
+ * NULL`) are hidden entirely — their personal fields are null and
+ * they rendered as "Gelöschter Kunde" placeholders that were visual
+ * noise, not information. The underlying row stays in the DB (never
+ * hard-deleted, per CLAUDE.md rule 10 + revFADP); orders still carry
+ * the snapshot buyer details on their own rows.
  */
 export async function fetchCustomerList(
   rawQuery?: string,
@@ -26,7 +30,7 @@ export async function fetchCustomerList(
   const q = (rawQuery ?? "").trim();
   const like = q ? `%${q.replace(/[%_]/g, (c) => `\\${c}`)}%` : null;
 
-  const conds = like
+  const searchConds = like
     ? [
         ilike(customer.email, like),
         ilike(customer.firstName, like),
@@ -34,6 +38,10 @@ export async function fetchCustomerList(
         ilike(customer.phone, like),
       ]
     : [];
+
+  const where = searchConds.length > 0
+    ? and(isNull(customer.anonymisedAt), or(...searchConds))
+    : isNull(customer.anonymisedAt);
 
   const rows = await db
     .select({
@@ -50,7 +58,7 @@ export async function fetchCustomerList(
       )`,
     })
     .from(customer)
-    .where(conds.length > 0 ? or(...conds) : undefined)
+    .where(where)
     .orderBy(desc(customer.createdAt))
     .limit(200);
 
