@@ -341,6 +341,239 @@ do not run any of them.
 
 ---
 
+## UX round — storefront experience
+
+From the 30 November UX audit. These are the gaps that cost orders, ordered by
+value against effort. Same protocol as above: one numbered task per turn, gate
+after each, stop on anything marked REVIEW.
+
+Three of these touch German customer-facing copy. Do not invent a delivery
+promise, a price, a testimonial or a care instruction. Every factual claim must
+come from `docs/storefront-copy-truth.md`, `docs/delivery-zones.md`,
+`drizzle/seed/01-base.sql` (the `weekly_schedule` and `settings` rows) or the
+AGB page. If a claim has no source, use an obvious placeholder and say so.
+
+### 19. Let visitors check delivery before checkout — REVIEW
+
+`PlzForm` is used in exactly one place: `/kasse/lieferung`, which is step two
+of checkout. A visitor cannot find out whether we deliver to them until they
+have chosen a product, picked a size, added it to the cart and started
+checkout. Someone outside the 27 postcodes gets rejected at the end of the
+journey instead of the start.
+
+**Do:** add a postcode check that answers "liefern wir zu Ihnen?" in two
+places — the home page (in or directly under the hero) and the product detail
+page (near the buy box).
+
+**It informs, it does not gate.** Browsing must stay open to visitors who have
+not entered a postcode, and to search-engine crawlers. Never block the
+catalogue behind the check, and never redirect away from a product page
+because the postcode is missing or out of area — pickup customers and visitors
+from outside the zone are still customers.
+
+**Three outcomes to handle:**
+
+1. Postcode in an active zone → confirm it, name the Ortschaft, state the
+   delivery fee and the zone's minimum order value.
+2. Postcode maps to more than one Ortschaft → say we deliver, show the fee
+   range, and leave the choice to checkout. **PLZ 5415 is the live case:**
+   Nussbaumen at CHF 12 and Rieden at CHF 14. Do not silently pick one, and do
+   not state a single fee for an ambiguous postcode.
+3. Postcode not in a zone → say so plainly, and offer the two real
+   alternatives: collection in the shop, and the phone number from the footer.
+   This must not read as a rejection of the visitor.
+
+Reuse the existing zone lookup used by `/kasse/lieferung`; do not write a
+second one. Persist the confirmed postcode into the same checkout cookie that
+step two already reads, so checkout arrives pre-filled — and make sure that
+step is still editable afterwards. Do not persist an Ortschaft choice that the
+visitor has not actually made.
+
+**Caching:** the home page and product pages are `revalidate = 300`. The check
+must not put zone or availability data inside a cached render. Keep it in a
+client component with a server action, the way `/api/cart/count` keeps the cart
+badge out of the cached shell.
+
+**Done when:** all three outcomes are reachable by hand, 5415 shows the range
+rather than one fee, and the postcode entered on the home page appears
+pre-filled at `/kasse/lieferung`.
+
+### 20. Calendar: show the reason on tap, not only on hover
+
+`src/components/storefront/checkout-date-calendar.tsx` takes a per-date German
+reason and renders it as `title={reason}`. The comment says "Tooltip only."
+
+`title` does nothing on a touch screen. The date rule has seven conditions —
+past the three-hour cutoff, Tuesday's 24-hour lead, a blackout date, a run at
+capacity, beyond the bookable horizon, shop closed for collection — and on a
+phone all seven look identical: a grey square that ignores taps. The reasons
+are already computed and passed in. They are simply rendered where a phone
+cannot show them.
+
+**Do:** make a disabled date tappable. On tap, show its reason in a live region
+below the calendar grid. Keep the `title` for mouse users.
+
+Make the disabled dates reachable and announced for assistive technology too —
+an `aria-disabled` element with a `title` and no focusability tells a keyboard
+user nothing.
+
+**Done when:** tapping each kind of unavailable date on a phone viewport
+produces its specific reason as visible text, and the reason is announced to a
+screen reader.
+
+### 21. Cart thresholds must come from the database — REVIEW
+
+`src/app/(storefront)/warenkorb/page.tsx` hardcodes both of the shop's
+commercial numbers:
+
+```ts
+const DEFAULT_MIN_ORDER_GROSS = 40;
+const FREE_SHIPPING_FROM = 120;
+```
+
+Both already live in the database — `free_delivery_over_gross` in `settings`,
+and `min_order_gross` per row in `delivery_zone`. The cart is using copies, so
+the admin and the storefront can disagree about the same order.
+
+Two live consequences. Changing the free-delivery threshold in Einstellungen
+leaves the cart using 120 while checkout uses the new value. And because zone
+minimums differ — the cart itself says "In einzelnen Zonen gilt ein höherer
+Mindestbestellwert" — a customer in a higher-minimum zone clears the cart gate
+at CHF 45 and is rejected at checkout, after typing their address.
+
+**Do:** read both values from the database. The cart page is already
+`force-dynamic`, so a direct read is fine; do not add it to
+`cached-storefront.ts`. When a postcode is known (task 19 or a returning
+checkout cookie), use that zone's `min_order_gross` and name the zone in the
+message. When it is not known, use the global default and keep the existing
+"in einzelnen Zonen gilt ein höherer Mindestbestellwert" note.
+
+The authority on the figure that blocks the order stays `reserveOrder` —
+rule 1 and `docs/checkout-transaction.md`. The cart is showing the customer
+what to expect, not deciding it. Do not move the decision into the cart.
+
+**Done when:** changing `free_delivery_over_gross` in Einstellungen changes
+what the cart says, with no code edit, and a postcode in a higher-minimum zone
+produces that zone's figure in the cart.
+
+### 22. Category pages: sort by price, and paginate
+
+Category pages accept `params` only. There is no `searchParams` handling
+anywhere, so there is no sorting, no price filter and no pagination.
+`/kategorie/alle-anlaesse` renders the entire catalogue in a single grid.
+
+"Preis aufsteigend" is the most-used control in any shop, and it is absent.
+
+**Do:** add URL-driven sorting — `?sort=preis-auf`, `?sort=preis-ab`,
+`?sort=neu` with newest as the default — and pagination at a sensible page
+size. Keep it in the URL so a sorted page can be linked and shared, and so it
+survives a reload.
+
+Sorting a mix of pricing modes needs a decision: products priced "Auf Anfrage"
+have no number to sort by. Put them last in both directions rather than
+guessing a value for them, and say in the output that this is what you did.
+
+Set `rel="canonical"` on the unsorted first page and keep sorted or paginated
+variants out of the index, so this does not split the SEO work already done.
+
+**Done when:** sort and page persist across a reload, enquiry-priced products
+land last, and `revalidate = 300` still applies.
+
+### 23. Substitution note on the product page
+
+The AGB covers substitution properly (Clause on seasonal availability), but
+the reassurance is in the terms, where nobody reads it. The doubt happens at
+the photograph.
+
+**Do:** one short line near the buy box saying the arrangement is made fresh by
+hand and may differ slightly from the photograph by season. Take the substance
+from the AGB clause; do not write a stronger or weaker promise than the one
+already in the terms.
+
+### 24. A "Lieferung & Abholung" page
+
+Delivery zones, fees, the two daily runs, the cutoffs and the collection option
+exist only inside the AGB. Nobody reads terms and conditions to find out
+whether we deliver on Sunday.
+
+**Do:** build a page that answers the pre-purchase questions: which postcodes,
+what each zone costs, the minimum order, the two windows (10–12 and 16–18),
+the three-hour cutoff, Tuesday's 24-hour rule, Sunday delivery, and how
+collection works.
+
+Every figure comes from the database or `docs/delivery-zones.md` — generate the
+zone table from `delivery_zone` rather than typing 27 rows by hand, so it
+cannot drift. Link it from the footer and from the trust strip.
+
+This is also the strongest page we could have for local search. Give it proper
+metadata.
+
+**Done when:** the zone table is generated from the database and every time or
+fee on the page traces to a row or a documented source.
+
+### 25. Price fallback renders a full stop
+
+`src/components/storefront/product-card.tsx`, around line 86: a `per_unit`
+product with no resolvable price returns the string `"."`. A single full stop
+appears where the price belongs.
+
+**Do:** render something honest — "Preis auf Anfrage" — and make sure the card
+still links through. While you are there, check for the same fallback shape
+elsewhere in the card and the buy box.
+
+### 26. Search — propose before building
+
+There is no search field and no search route. The colour and category menus
+cover a lot of it, but a visitor who wants an orchid arrives wanting to type
+"Orchidee".
+
+**Do not build this yet.** Write a short proposal: what it would search
+(product names, categories, colour names), how it would handle German
+diacritics and compounds, whether Postgres full-text or a simple `ILIKE` over
+names is the right call at this catalogue size, and what it would cost in
+caching terms. Then stop.
+
+### 27. Homepage curation — schema change, flag and wait
+
+Two problems, both in `src/app/(storefront)/page.tsx`:
+
+- "Featured" is `orderBy(desc(product.createdAt)).limit(8)` — the eight most
+  recently added products. The heading above them says "Die schönsten Blumen
+  dieser Woche", which claims a curation the mechanism does not perform.
+  Whatever the owner entered last is what the shop calls its most beautiful.
+- The occasion tiles are a hardcoded slug list with a hardcoded image map, and
+  a `flatMap` that silently drops any slug it cannot find. Renaming or
+  deactivating a category in the admin makes a tile vanish with no error and
+  no explanation.
+
+The fix needs columns — a curation flag on `product`, an image on `category` —
+so this is a schema change.
+
+**Do:** propose the columns and the admin controls that would use them. Do not
+touch `src/db/schema/*`. Wait for a yes.
+
+Until then, change nothing on the home page except this: make a missing
+occasion slug visible in the server log instead of silently disappearing, so a
+renamed category is diagnosable.
+
+---
+
+### Not code — these need the shop owner
+
+Do not attempt these, and do not write placeholder content that could be
+mistaken for real:
+
+- **Rechtsform.** The Impressum currently renders "Einzelfirma *(Entwurf)*" —
+  the word *draft* is live on a legal page. The value must come off the
+  Handelsregister extract. Flag it; do not pick one.
+- **Testimonials or references.** The site has no social proof at all. Real
+  customer words only. Never invent a quote, a name or a rating.
+- **Care tips (Pflegetipps).** Her content, her expertise.
+- **Which products are featured, and the occasion tile images** — blocked on
+  task 27.
+
+---
+
 ## Not in this file, on purpose
 
 These are in `docs/production-readiness.md` and belong to a human:
