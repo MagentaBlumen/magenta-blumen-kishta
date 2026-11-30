@@ -16,8 +16,9 @@ export const metadata: Metadata = {
  *   - What data is collected (guest-order: name/email/phone/address +
  *     payment ID; no login by default)
  *   - Why (fulfilment + legal retention + customer communication)
- *   - Processors with jurisdiction + their roles (Hetzner CH, Stripe
- *     IE, Resend US, Cloudflare, Sentry DE)
+ *   - Processors with jurisdiction + their roles (Hetzner DE
+ *     (Nürnberg), Stripe IE, Resend US, Cloudflare EU, Sentry DE
+ *     (Frankfurt))
  *   - Retention (10 years Swiss accounting law; anonymisation on
  *     request outside the retained accounting record)
  *   - User rights (access / correction / anonymisation)

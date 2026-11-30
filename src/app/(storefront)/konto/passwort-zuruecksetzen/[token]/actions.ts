@@ -24,7 +24,9 @@ export async function resetPasswordAction(formData: FormData): Promise<void> {
   const confirmPassword = String(formData.get("confirmPassword") ?? "");
 
   if (!token || token.split(".").length !== 4) {
-    redirect("/konto/passwort-vergessen?error=rate-limited");
+    // Malformed token — same user-visible treatment as "expired or
+    // used once already": send them back to request a fresh link.
+    redirect("/konto/passwort-vergessen?sent=0");
   }
 
   if (newPassword !== confirmPassword) {
@@ -68,7 +70,7 @@ export async function resetPasswordAction(formData: FormData): Promise<void> {
     );
   }
 
-  const newHash = await bcrypt.hash(newPassword, 10);
+  const newHash = await bcrypt.hash(newPassword, 12);
   await db
     .update(customer)
     .set({ passwordHash: newHash })

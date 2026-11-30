@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    name: Typecheck + build
+    name: Typecheck + lint + test + build
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -65,6 +65,22 @@ jobs:
           psql -h localhost -U magenta -d magenta_blumen -v ON_ERROR_STOP=1 -f drizzle/0000_init.sql
           psql -h localhost -U magenta -d magenta_blumen -v ON_ERROR_STOP=1 -f drizzle/seed/01-base.sql
           psql -h localhost -U magenta -d magenta_blumen -v ON_ERROR_STOP=1 -f drizzle/seed/02-delivery-zones.sql
+
+      - name: Test
+        # Must come AFTER "Apply schema + seeds" — the DB-backed test
+        # files (isolation, anonymise-customer, webhook-idempotency,
+        # reserve-concurrency, price-snapshot, min-order, plz-5415)
+        # expect the seeded delivery zones + tax rates, and their
+        # `beforeAll` hooks open a Postgres connection. If this step
+        # is missing (as it was until this change), those files report
+        # as "skipped" instead of running — vitest marks a file as
+        # skipped when its beforeAll throws, which looks identical to
+        # a deliberate skip. The security tests written for the
+        # launch review would have slipped past CI silently.
+        env:
+          DATABASE_URL: postgres://magenta:magenta_dev@localhost:5432/magenta_blumen
+          AUTH_SECRET: ci-test-only-not-a-real-secret-000000
+        run: npm test
 
       - name: Build
         # DATABASE_URL now points at the live postgres service so ISR

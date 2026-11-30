@@ -49,7 +49,10 @@ export async function createCustomer(input: SignupInput): Promise<SignupResult> 
     return { ok: false, reason: "weak_password" };
   }
 
-  const passwordHash = await bcrypt.hash(input.password, 10);
+  // Cost 12 matches the admin-password hash shipped in
+  // .env.production. Keep the two consistent so a rotation to a
+  // higher cost touches one constant, not three.
+  const passwordHash = await bcrypt.hash(input.password, 12);
 
   try {
     const [row] = await db

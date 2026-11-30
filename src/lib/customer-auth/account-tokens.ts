@@ -1,6 +1,14 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+// SHA-256 hex sig shape: 64 lower-case hex chars. `Buffer.from(x,
+// "hex")` silently truncates on non-hex, which then makes
+// `timingSafeEqual` throw a RangeError on mismatched lengths — an
+// uncaught exception on a public URL. Both verifiers below guard on
+// this regex before calling `Buffer.from` so the throw path is
+// impossible to reach from a crafted token.
+const HEX64 = /^[0-9a-f]{64}$/;
+
 /**
  * Signed URL tokens for customer self-service flows:
  *
@@ -37,11 +45,15 @@ function getSecret(): string {
 }
 
 function hashFingerprint(passwordHash: string): string {
-  // 16 chars = 64 bits. Changing the real hash changes the fingerprint
-  // (bcrypt derives the output from the salt+rounds+plaintext, which
-  // the user just set). Not a security claim on its own — the HMAC is
-  // the security claim; the fingerprint is the invalidation key.
-  return passwordHash.slice(0, 16);
+  // Derive the fingerprint from the current hash via HMAC so we never
+  // ship raw bytes of the bcrypt string in a URL. 16 hex chars = 64
+  // bits — plenty for an "invalidate on change" marker. Changing the
+  // live hash changes the fingerprint, which invalidates every
+  // outstanding reset link for this customer.
+  return createHmac("sha256", getSecret())
+    .update(`reset-fp:${passwordHash}`)
+    .digest("hex")
+    .slice(0, 16);
 }
 
 // ---------- Password reset ----------
@@ -84,8 +96,8 @@ export function verifyPasswordResetToken(
   if (fp !== hashFingerprint(currentPasswordHash)) {
     return { ok: false, reason: "signature" };
   }
+  if (!HEX64.test(sig)) return { ok: false, reason: "signature" };
   const expected = signReset(id, exp, fp);
-  if (sig.length !== expected.length) return { ok: false, reason: "signature" };
   const match = timingSafeEqual(
     Buffer.from(sig, "hex"),
     Buffer.from(expected, "hex"),
@@ -95,16 +107,25 @@ export function verifyPasswordResetToken(
 }
 
 // ---------- Email verification ----------
+//
+// The signature binds BOTH the customer id and the email address the
+// token was issued for. If the customer later changes their email,
+// the old token's embedded email no longer matches the row — the
+// verifier returns signature-invalid and the stale click cannot
+// stamp `email_verified_at` for an address the holder never proved.
 
-function signVerify(id: number, exp: number): string {
+function signVerify(id: number, exp: number, email: string): string {
   return createHmac("sha256", getSecret())
-    .update(`email-verify:${id}.${exp}`)
+    .update(`email-verify:${id}.${exp}.${email.toLowerCase()}`)
     .digest("hex");
 }
 
-export function createEmailVerificationToken(customerId: number): string {
+export function createEmailVerificationToken(
+  customerId: number,
+  email: string,
+): string {
   const exp = Math.floor(Date.now() / 1000) + VERIFY_TTL_SECONDS;
-  const sig = signVerify(customerId, exp);
+  const sig = signVerify(customerId, exp, email);
   return `${customerId}.${exp}.${sig}`;
 }
 
@@ -112,7 +133,10 @@ export type VerifiedEmailToken =
   | { ok: true; customerId: number }
   | { ok: false; reason: "shape" | "expired" | "signature" };
 
-export function verifyEmailVerificationToken(token: string): VerifiedEmailToken {
+export function verifyEmailVerificationToken(
+  token: string,
+  currentEmail: string,
+): VerifiedEmailToken {
   const parts = token.split(".");
   if (parts.length !== 3) return { ok: false, reason: "shape" };
   const [idStr, expStr, sig] = parts;
@@ -124,8 +148,8 @@ export function verifyEmailVerificationToken(token: string): VerifiedEmailToken 
   if (exp < Math.floor(Date.now() / 1000)) {
     return { ok: false, reason: "expired" };
   }
-  const expected = signVerify(id, exp);
-  if (sig.length !== expected.length) return { ok: false, reason: "signature" };
+  if (!HEX64.test(sig)) return { ok: false, reason: "signature" };
+  const expected = signVerify(id, exp, currentEmail);
   const match = timingSafeEqual(
     Buffer.from(sig, "hex"),
     Buffer.from(expected, "hex"),

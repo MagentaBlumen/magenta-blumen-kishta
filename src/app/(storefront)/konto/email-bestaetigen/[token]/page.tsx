@@ -19,32 +19,45 @@ type PageProps = {
 /**
  * Click target for the welcome email's "E-Mail bestätigen" link.
  *
- * Verifying the signed token stamps `customer.email_verified_at`.
- * Nothing is gated on this click — per CLAUDE.md verification is
- * voluntary — but the stamped timestamp is required for password
- * reset to work (unverified email + reset request = we tell the
- * customer to call the shop).
+ * The signed token binds (customerId, expiry, email at issue-time).
+ * We re-read the CURRENT email on the row and pass it to the verifier
+ * so a token issued for an old address cannot stamp
+ * `email_verified_at` after the customer has changed to a new one.
+ *
+ * Verification is voluntary per CLAUDE.md; no feature is gated on
+ * `email_verified_at`. The stamped timestamp is preserved for future
+ * use (e.g. if we ever offer self-service password reset only to
+ * verified addresses — not today's policy).
  *
  * Idempotent: a second click on the same link is a no-op if the
  * timestamp is already set.
  */
 export default async function EmailBestaetigenPage({ params }: PageProps) {
   const { token } = await params;
-  const verified = verifyEmailVerificationToken(token);
 
-  if (!verified.ok) return <InvalidView reason={verified.reason} />;
+  // Decode customerId from the token shape alone (signature not yet
+  // verified) so we can fetch the current email and run the full
+  // check against it.
+  const customerIdFromToken = Number(token.split(".")[0]);
+  if (!Number.isFinite(customerIdFromToken) || customerIdFromToken <= 0) {
+    return <InvalidView reason="signature" />;
+  }
 
   const [row] = await db
     .select({
       id: customer.id,
+      email: customer.email,
       emailVerifiedAt: customer.emailVerifiedAt,
       anonymisedAt: customer.anonymisedAt,
     })
     .from(customer)
-    .where(eq(customer.id, verified.customerId))
+    .where(eq(customer.id, customerIdFromToken))
     .limit(1);
 
   if (!row || row.anonymisedAt) return <InvalidView reason="signature" />;
+
+  const verified = verifyEmailVerificationToken(token, row.email);
+  if (!verified.ok) return <InvalidView reason={verified.reason} />;
 
   if (!row.emailVerifiedAt) {
     await db
@@ -85,7 +98,7 @@ function InvalidView({ reason }: { reason?: string }) {
       <p className="text-[14px] text-bark/75 leading-[1.6]">
         {msg} Sie können den Link in Ihrer Begrüssungsmail erneut
         öffnen oder sich einfach normal einloggen — Verifikation ist
-        freiwillig und wird nur für Passwort-Rücksetzung gebraucht.
+        freiwillig und wird derzeit von keinem Feature verlangt.
       </p>
       <Link
         href="/konto/anmelden"

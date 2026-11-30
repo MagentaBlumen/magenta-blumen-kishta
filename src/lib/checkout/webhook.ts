@@ -248,7 +248,7 @@ async function processPaymentIntentEvent(
         await markProcessed(
           tx,
           event.id,
-          `RESTORED: payment ${paymentAction} on cancelled order ${ord.id}; capacity was free, order flipped new -> cancelled -> new`,
+          `RESTORED: payment ${paymentAction.label} on cancelled order ${ord.id}; capacity was free, order flipped new -> cancelled -> new`,
         );
         // Restored order: full buyer + shop confirmation flow applies.
         return {
@@ -273,7 +273,7 @@ async function processPaymentIntentEvent(
       await markProcessed(
         tx,
         event.id,
-        `MANUAL REFUND REQUIRED: payment ${paymentAction} on cancelled order ${ord.id}; ${outcome.reason}. Refund via Stripe dashboard and notify customer.`,
+        `MANUAL REFUND REQUIRED: payment ${paymentAction.label} on cancelled order ${ord.id}; ${outcome.reason}. Refund via Stripe dashboard and notify customer.`,
       );
       return {
         result: {
@@ -293,27 +293,29 @@ async function processPaymentIntentEvent(
     );
     await markProcessed(tx, event.id, null);
 
-    // Email on the first successful transition only. "already succeeded"
-    // means a duplicate retry we don't want to spam Sandra for; "no-op"
-    // and "ignored" branches similarly.
+    // Email on the first succeeded transition only. Both a straight
+    // flip (pending → succeeded) and an out-of-order upgrade
+    // (failed → succeeded; buyer saw "declined" then Stripe
+    // confirmed on retry) count — the buyer should see the
+    // confirmation. Duplicates, no-ops, and ignored events don't.
     const emailOrderId =
-      event.type === "payment_intent.succeeded" && action.startsWith("flipped")
+      event.type === "payment_intent.succeeded" &&
+      (action.kind === "flipped-to-succeeded" ||
+        action.kind === "upgraded-to-succeeded")
         ? freshPayment.orderId
         : null;
 
-    // Payment-failed email on the first failed transition only.
-    // Stripe can fire failed then succeeded on 3DS re-attempts — the
-    // state-machine inside applyPaymentTransition already rejects a
-    // failed-after-succeeded flip, so "flipped" here is guaranteed to
-    // be the authoritative first-failure signal.
+    // Payment-failed email on the first failed transition only
+    // (pending → failed). A `failed`-after-`succeeded` event is
+    // marked `ignored` by the state machine and must not re-notify.
     const paymentFailedOrderId =
       event.type === "payment_intent.payment_failed" &&
-      action.startsWith("flipped")
+      action.kind === "flipped-to-failed"
         ? freshPayment.orderId
         : null;
 
     return {
-      result: { kind: "processed", action },
+      result: { kind: "processed", action: action.label },
       emailOrderId,
       paymentFailedOrderId,
     };
@@ -346,41 +348,71 @@ async function processPaymentIntentEvent(
  *   canceled event on pending    -> flip to failed
  *   canceled event on succeeded  -> ignore
  *
- * Returns a short label for logging.
+ * Returns a typed `{ kind, label }` pair. `kind` is the typed
+ * discriminator the webhook uses to decide whether to send email;
+ * `label` is for logs. Earlier code gated on `label.startsWith(...)`
+ * which silently broke when the label text was reworded — never
+ * again.
  */
+type TransitionKind =
+  | "flipped-to-succeeded"
+  | "upgraded-to-succeeded"
+  | "flipped-to-failed"
+  | "already-succeeded"
+  | "already-failed"
+  | "ignored"
+  | "no-op";
+
+type TransitionResult = { kind: TransitionKind; label: string };
+
 async function applyPaymentTransition(
   tx: Parameters<Parameters<DbClient["transaction"]>[0]>[0],
   paymentId: number,
   currentStatus: "pending" | "succeeded" | "failed" | "refunded",
   eventType: string,
-): Promise<string> {
+): Promise<TransitionResult> {
   const isSuccess = eventType === "payment_intent.succeeded";
   const isFail =
     eventType === "payment_intent.payment_failed" ||
     eventType === "payment_intent.canceled";
 
   if (isSuccess) {
-    if (currentStatus === "succeeded") return "already succeeded";
+    if (currentStatus === "succeeded") {
+      return { kind: "already-succeeded", label: "already succeeded" };
+    }
     await tx
       .update(payment)
       .set({ status: "succeeded", paidAt: new Date() })
       .where(eq(payment.id, paymentId));
     return currentStatus === "failed"
-      ? "upgraded failed -> succeeded (out of order)"
-      : "flipped pending -> succeeded";
+      ? {
+          kind: "upgraded-to-succeeded",
+          label: "upgraded failed -> succeeded (out of order)",
+        }
+      : {
+          kind: "flipped-to-succeeded",
+          label: "flipped pending -> succeeded",
+        };
   }
 
   if (isFail) {
-    if (currentStatus === "succeeded") return "ignored fail after success";
-    if (currentStatus === "failed") return "already failed";
+    if (currentStatus === "succeeded") {
+      return { kind: "ignored", label: "ignored fail after success" };
+    }
+    if (currentStatus === "failed") {
+      return { kind: "already-failed", label: "already failed" };
+    }
     await tx
       .update(payment)
       .set({ status: "failed" })
       .where(eq(payment.id, paymentId));
-    return `flipped ${currentStatus} -> failed`;
+    return {
+      kind: "flipped-to-failed",
+      label: `flipped ${currentStatus} -> failed`,
+    };
   }
 
-  return `no-op for ${eventType}`;
+  return { kind: "no-op", label: `no-op for ${eventType}` };
 }
 
 async function markProcessed(

@@ -105,7 +105,7 @@ export async function changePasswordAction(formData: FormData): Promise<{
     return { ok: false, reason: "wrong_current" };
   }
 
-  const newHash = await bcrypt.hash(next, 10);
+  const newHash = await bcrypt.hash(next, 12);
   await db
     .update(customer)
     .set({ passwordHash: newHash })

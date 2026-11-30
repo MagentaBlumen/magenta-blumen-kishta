@@ -344,7 +344,7 @@ export async function sendWelcomeEmail(
       .limit(1);
     if (!row) return "failed";
 
-    const verifyToken = createEmailVerificationToken(customerId);
+    const verifyToken = createEmailVerificationToken(customerId, row.email);
     const verifyUrl = `${siteUrl()}/konto/email-bestaetigen/${verifyToken}`;
     const tmpl = welcomeVerifyEmail(row, verifyUrl);
 

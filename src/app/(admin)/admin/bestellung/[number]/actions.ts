@@ -314,10 +314,16 @@ function statusEmailKindFor(status: OrderStatus): StatusEmailKind | null {
     case "delivery_failed":
       return "fehlgeschlagen";
     case "cancelled":
-      // Idempotency is enforced structurally: `cancelled` is a
-      // terminal node in the state machine (allowedNextStatuses([]))
-      // so the DB flip to this status happens at most once per
-      // order. No `buyerNotifiedCancelledAt` column needed.
+      // No `buyerNotifiedCancelledAt` column today, so the state
+      // machine is the primary dedup: `cancelled` is terminal
+      // (allowedNextStatuses([])), so a direct cancel can only flip
+      // once. One exception that is NOT dedup'd: the reaper race in
+      // `processStripeEvent` can restore a cancelled order
+      // (new → cancelled → new) which could then be cancelled again
+      // manually, firing a second "storniert" email. Rare in practice
+      // (restore only triggers when capacity is free AND the buyer
+      // chooses to cancel again); accept it until it bites, then add
+      // the column.
       return "storniert";
     default:
       return null;

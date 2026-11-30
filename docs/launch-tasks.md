@@ -357,3 +357,41 @@ These are in `docs/production-readiness.md` and belong to a human:
 
 If a task in this file appears to require one of those, stop and say so
 instead of working around it.
+
+---
+
+## Post-launch backlog
+
+Items deliberately not blocking launch. Written down so they don't
+evaporate when the review conversation closes.
+
+### Session invalidation on password change
+
+Flagged in the Session-14 review. The symptom:
+
+- Auth.js is configured with `strategy: "jwt"`. Sessions are signed
+  JWTs, not DB-backed rows.
+- `resetPasswordAction` and `changePasswordAction` both update
+  `customer.password_hash` and send the confirmation mail.
+- Neither one invalidates the attacker's existing JWT. If someone
+  compromised the account and is currently signed in, the owner's
+  "reset my password to lock them out" expectation silently does not
+  hold — the attacker stays signed in until their JWT naturally
+  expires.
+
+Acceptable at this shop's threat level (one florist, no payment info
+in the customer account, low value per account). But the fix is a
+one-column schema change + a check in the JWT callback and is cheap
+to carry:
+
+1. Add `customer.session_version integer not null default 0`.
+2. `resetPasswordAction` + `changePasswordAction` both run
+   `update customer set session_version = session_version + 1`
+   alongside the hash update.
+3. In `src/auth.ts`'s `jwt` callback, store the version onto the
+   token at sign-in. On every subsequent request, read the live row's
+   `session_version` once (cache or short-circuit as needed) and
+   invalidate the token when it doesn't match.
+
+Schema change, so needs the usual flag-and-wait before touching
+`src/db/schema/customer.ts`. Not urgent; park it here until it is.

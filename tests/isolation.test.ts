@@ -23,6 +23,8 @@
  *   - test 2/3: in `canSeeOrderView`, `return true` unconditionally.
  */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { eq, like, sql } from "drizzle-orm";
@@ -173,6 +175,30 @@ describe("order isolation", () => {
       expires: new Date(Date.now() + 86_400_000).toISOString(),
     };
     expect(canSeeOrderView(adminSession, view!.customerId, false)).toBe(false);
+  });
+
+  // Source-file assertion: the four predicate tests above prove the
+  // helper is correct, but they do NOT prove the page actually calls
+  // it. The page is a server component that renders JSX + runs a
+  // server-side redirect/notFound; hard to drive from vitest without
+  // spinning up Next. Instead, grep the source: the guard must be
+  // present AND must gate notFound(). Rewording the call site in a
+  // way that still compiles but no longer gates would otherwise sail
+  // past these tests.
+  it("the bestellung-finden detail page calls canSeeOrderView before rendering", () => {
+    const pagePath = resolve(
+      __dirname,
+      "..",
+      "src",
+      "app",
+      "(storefront)",
+      "bestellung-finden",
+      "[number]",
+      "page.tsx",
+    );
+    const src = readFileSync(pagePath, "utf8");
+    expect(src).toMatch(/canSeeOrderView\(/);
+    expect(src).toMatch(/if\s*\(\s*!canSeeOrderView\([^)]*\)\s*\)\s*notFound\(\)/);
   });
 
   it("a guest order is not reachable through any customer's /konto view", async () => {

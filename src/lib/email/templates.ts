@@ -649,7 +649,7 @@ export function welcomeVerifyEmail(
       </p>
       <p style="margin:16px 0 12px;font-size:15px;line-height:1.6;">
         Wenn Sie möchten, bestätigen Sie Ihre E-Mail-Adresse — das ist
-        freiwillig und dient nur der Passwort-Rücksetzung:
+        freiwillig und hilft uns, Sie später besser zu erreichen:
       </p>
       <p style="margin:0 0 20px;">
         <a href="${verifyUrl}" style="display:inline-block;padding:12px 20px;background:#a0185a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;letter-spacing:0.04em;">
@@ -669,7 +669,7 @@ export function welcomeVerifyEmail(
     ``,
     `Ihr Konto bei Magenta Blumen ist angelegt. Sie finden Ihre Bestellungen jederzeit unter «Mein Konto».`,
     ``,
-    `Falls Sie Ihre E-Mail-Adresse bestätigen möchten (freiwillig; nötig für Passwort-Rücksetzung):`,
+    `Falls Sie Ihre E-Mail-Adresse bestätigen möchten (freiwillig):`,
     verifyUrl,
     ``,
     `Der Link läuft in 24 Stunden ab.`,

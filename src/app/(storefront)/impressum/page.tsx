@@ -43,8 +43,12 @@ export default function ImpressumPage() {
 
           <dt className="text-sage">Rechtsform</dt>
           <dd>
-            [TODO: Rechtsform aus Handelsregister-Auszug einsetzen
-            (Einzelfirma / GmbH / AG)]
+            <em>Einzelfirma (Entwurf)</em>
+            <span className="block text-[0.75rem] text-sage mt-0.5">
+              Angabe ohne Gewähr — die Rechtsform ist bitte durch die
+              Inhaberin anhand des Handelsregister-Auszugs zu
+              bestätigen (Einzelfirma / GmbH / AG).
+            </span>
           </dd>
 
           <dt className="text-sage">Adresse</dt>
@@ -82,9 +86,11 @@ export default function ImpressumPage() {
 
           <dt className="text-sage">UID</dt>
           <dd className="tabular-nums">
-            [TODO: UID aus Handelsregister-Auszug einsetzen – in der
-            Regel identisch mit der MWST-Nummer, muss aber eigens
-            verifiziert werden]
+            CHE-363.951.581
+            <span className="block text-[0.75rem] text-sage mt-0.5">
+              Üblicherweise identisch mit der MWST-Nummer; bitte durch
+              den Handelsregister-Auszug bestätigen.
+            </span>
           </dd>
         </dl>
 

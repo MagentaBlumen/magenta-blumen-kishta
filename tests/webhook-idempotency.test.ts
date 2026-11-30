@@ -18,11 +18,26 @@
  * we hit a real signature-verification bug (route is 20 lines).
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { eq } from "drizzle-orm";
 import postgres from "postgres";
 import type Stripe from "stripe";
+
+// The email gate inside processStripeEvent is the whole point of the
+// typed-union fix from the launch review — `startsWith("flipped")`
+// used to drop the confirmation on card-declined-then-retried flows.
+// Stub the send module here so the state machine can be driven under
+// the real DB tx while assertions happen on mock call-counts, not on
+// Resend side effects. `vi.mock` is hoisted above every other import
+// in the file, so the pattern matches tests/require-admin.test.ts.
+vi.mock("@/lib/email/send", () => ({
+  sendOrderEmails: vi
+    .fn()
+    .mockResolvedValue({ buyer: "sent", shop: "sent" }),
+  sendPaymentFailedEmail: vi.fn().mockResolvedValue("sent"),
+}));
+
 import * as schema from "@/db/schema";
 import { product, productVariant } from "@/db/schema/catalogue";
 import { deliveryRun, deliveryZone, deliveryZonePlz } from "@/db/schema/delivery";
@@ -30,6 +45,13 @@ import { order, orderLine } from "@/db/schema/order";
 import { payment, stripeEvent } from "@/db/schema/payment";
 import { taxRate as taxRateTable } from "@/db/schema/settings";
 import { processStripeEvent } from "@/lib/checkout/webhook";
+import {
+  sendOrderEmails,
+  sendPaymentFailedEmail,
+} from "@/lib/email/send";
+
+const mockSendOrderEmails = vi.mocked(sendOrderEmails);
+const mockSendPaymentFailedEmail = vi.mocked(sendPaymentFailedEmail);
 
 const URL_STR =
   process.env.DATABASE_URL ??
@@ -262,6 +284,58 @@ async function countEvents(prefix: string): Promise<number> {
     .select({ sid: stripeEvent.stripeEventId })
     .from(stripeEvent);
   return rows.filter((r) => r.sid.startsWith(prefix)).length;
+}
+
+/**
+ * Create a fresh pending order + payment tied to a given fake intent
+ * id. The email-gate tests each need an independent payment so the
+ * shared `paymentId` fixture at the top of the file isn't disturbed
+ * and the state machine's "first transition only" guarantees can be
+ * verified in isolation.
+ */
+async function makeFreshPendingPayment(
+  intentId: string,
+  orderNumber: string,
+  method: "card" | "twint" = "card",
+): Promise<{ orderId: number; paymentId: number }> {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [o] = await admin
+    .insert(order)
+    .values({
+      orderNumber,
+      status: "new",
+      buyerName: "Email Gate Test",
+      buyerEmail: "emailgate@example.invalid",
+      buyerPhone: "+41 79 000 00 00",
+      recipientName: "Email Gate Recipient",
+      deliveryStreet: "Teststrasse 9",
+      deliveryPlz: TEST_PLZ,
+      deliveryCity: TEST_ORT,
+      deliveryZoneName: TEST_ZONE_NAME,
+      deliveryContext: "residential",
+      fulfilment: "run",
+      deliveryRunId: runId,
+      deliveryDate: todayIso,
+      sortTime: TEST_WINDOW_START,
+      subtotalGross: "50.00",
+      deliveryFeeGross: "10.00",
+      totalGross: "60.00",
+      amountDueGross: "60.00",
+    })
+    .returning({ id: order.id });
+
+  const [p] = await admin
+    .insert(payment)
+    .values({
+      orderId: o.id,
+      method,
+      providerPaymentIntentId: intentId,
+      amountGross: "60.00",
+      status: "pending",
+    })
+    .returning({ id: payment.id });
+
+  return { orderId: o.id, paymentId: p.id };
 }
 
 describe("webhook handler state machine", () => {
@@ -594,5 +668,165 @@ describe("webhook handler state machine", () => {
       .where(eq(stripeEvent.stripeEventId, "evt_test_webhook_race_refund_007"))
       .limit(1);
     expect(auditRow.error).toMatch(/MANUAL REFUND REQUIRED/);
+  });
+});
+
+/**
+ * Email-gate coverage. These tests exist because the launch-review
+ * reviewer caught a latent bug: the old prose-string gate
+ * `action.startsWith("flipped")` excluded the "upgraded failed ->
+ * succeeded" branch, so a declined-then-retried card produced a paid
+ * order with no confirmation email. The fix was a typed discriminated
+ * union; these tests pin the outcomes the typed union is supposed to
+ * guarantee so the gate can never silently stop firing again.
+ *
+ * Every assertion is on the mock call-count, not on payment status —
+ * passing the state-machine check is not the same as actually
+ * notifying the customer.
+ */
+describe("email gate on processStripeEvent", () => {
+  beforeEach(() => {
+    mockSendOrderEmails.mockClear();
+    mockSendPaymentFailedEmail.mockClear();
+  });
+
+  it("declined-then-retried card: failed then succeeded fires buyer confirmation exactly once", async () => {
+    // This is the exact flow that silently dropped the email before
+    // the typed-union fix. The second event upgrades the payment
+    // from `failed` → `succeeded`, which must trigger the buyer
+    // confirmation — even though the string-matcher wouldn't match.
+    const intentId = "pi_test_email_gate_retry";
+    const { orderId: oid, paymentId: pid } = await makeFreshPendingPayment(
+      intentId,
+      "MB-99999999-EMAIL01",
+    );
+
+    const failEvent = fakeEvent(
+      "evt_test_webhook_email_gate_01a",
+      "payment_intent.payment_failed",
+      intentId,
+    );
+    const r1 = await processStripeEvent(failEvent);
+    expect(r1.kind).toBe("processed");
+    if (r1.kind === "processed") {
+      expect(r1.action).toMatch(/flipped pending -> failed/);
+    }
+    // First event: payment-failed email fires exactly once.
+    expect(mockSendPaymentFailedEmail).toHaveBeenCalledTimes(1);
+    expect(mockSendPaymentFailedEmail).toHaveBeenCalledWith(
+      oid,
+      expect.anything(),
+    );
+    expect(mockSendOrderEmails).toHaveBeenCalledTimes(0);
+
+    const successEvent = fakeEvent(
+      "evt_test_webhook_email_gate_01b",
+      "payment_intent.succeeded",
+      intentId,
+    );
+    const r2 = await processStripeEvent(successEvent);
+    expect(r2.kind).toBe("processed");
+    if (r2.kind === "processed") {
+      // "upgraded failed -> succeeded (out of order)" — the branch the
+      // old startsWith("flipped") check silently excluded.
+      expect(r2.action).toMatch(/upgraded.*succeeded/);
+    }
+
+    // Buyer confirmation fires once, from the retry success — the
+    // load-bearing assertion for the whole fix.
+    expect(mockSendOrderEmails).toHaveBeenCalledTimes(1);
+    expect(mockSendOrderEmails).toHaveBeenCalledWith(oid, expect.anything());
+    // Payment-failed email did not fire a second time on the success.
+    expect(mockSendPaymentFailedEmail).toHaveBeenCalledTimes(1);
+
+    const [p] = await admin
+      .select({ status: payment.status })
+      .from(payment)
+      .where(eq(payment.id, pid))
+      .limit(1);
+    expect(p.status).toBe("succeeded");
+  });
+
+  it("succeeded then payment_failed: no second email of any kind", async () => {
+    // Late failed webhook after a successful payment must NOT send a
+    // payment-failed email to a customer whose money has already been
+    // taken. The state machine marks the second event `ignored`; the
+    // email gate must agree.
+    const intentId = "pi_test_email_gate_outoforder";
+    const { orderId: oid, paymentId: pid } = await makeFreshPendingPayment(
+      intentId,
+      "MB-99999999-EMAIL02",
+    );
+
+    const successEvent = fakeEvent(
+      "evt_test_webhook_email_gate_02a",
+      "payment_intent.succeeded",
+      intentId,
+    );
+    const r1 = await processStripeEvent(successEvent);
+    expect(r1.kind).toBe("processed");
+    if (r1.kind === "processed") {
+      expect(r1.action).toMatch(/flipped pending -> succeeded/);
+    }
+    expect(mockSendOrderEmails).toHaveBeenCalledTimes(1);
+    expect(mockSendOrderEmails).toHaveBeenCalledWith(oid, expect.anything());
+    expect(mockSendPaymentFailedEmail).toHaveBeenCalledTimes(0);
+
+    const lateFailEvent = fakeEvent(
+      "evt_test_webhook_email_gate_02b",
+      "payment_intent.payment_failed",
+      intentId,
+    );
+    const r2 = await processStripeEvent(lateFailEvent);
+    expect(r2.kind).toBe("processed");
+    if (r2.kind === "processed") {
+      expect(r2.action).toMatch(/ignored fail after success/);
+    }
+
+    // Neither function fired a second time.
+    expect(mockSendOrderEmails).toHaveBeenCalledTimes(1);
+    expect(mockSendPaymentFailedEmail).toHaveBeenCalledTimes(0);
+
+    const [p] = await admin
+      .select({ status: payment.status })
+      .from(payment)
+      .where(eq(payment.id, pid))
+      .limit(1);
+    expect(p.status).toBe("succeeded");
+  });
+
+  it("succeeded fired twice (duplicate delivery): exactly one buyer email", async () => {
+    // Stripe retries on 5xx; our handler's idempotency is the UNIQUE
+    // constraint on stripe_event.stripe_event_id. A duplicate delivery
+    // of the same event must not re-fire the buyer confirmation.
+    const intentId = "pi_test_email_gate_dup";
+    const { orderId: oid, paymentId: pid } = await makeFreshPendingPayment(
+      intentId,
+      "MB-99999999-EMAIL03",
+    );
+
+    const ev = fakeEvent(
+      "evt_test_webhook_email_gate_03",
+      "payment_intent.succeeded",
+      intentId,
+    );
+
+    const r1 = await processStripeEvent(ev);
+    expect(r1.kind).toBe("processed");
+    expect(mockSendOrderEmails).toHaveBeenCalledTimes(1);
+    expect(mockSendOrderEmails).toHaveBeenCalledWith(oid, expect.anything());
+
+    const r2 = await processStripeEvent(ev);
+    expect(r2.kind).toBe("duplicate");
+    // The duplicate branch short-circuits before the email gate.
+    expect(mockSendOrderEmails).toHaveBeenCalledTimes(1);
+    expect(mockSendPaymentFailedEmail).toHaveBeenCalledTimes(0);
+
+    const [p] = await admin
+      .select({ status: payment.status })
+      .from(payment)
+      .where(eq(payment.id, pid))
+      .limit(1);
+    expect(p.status).toBe("succeeded");
   });
 });
