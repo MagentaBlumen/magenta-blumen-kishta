@@ -7,15 +7,24 @@ import {
   isCustomerAuthRateLimited,
   recordCustomerAuthFailure,
 } from "@/lib/customer-auth/rate-limit";
-import { sendWelcomeEmail } from "@/lib/email/send";
+import {
+  sendExistingAccountNoticeEmail,
+  sendWelcomeEmail,
+} from "@/lib/email/send";
 
 /**
  * Signup server action. Called from /konto/registrieren form.
  *
- * On success we immediately signIn the new customer so they land on
- * /konto without a second password prompt. On duplicate email we
- * redirect back with ?error=email_exists so the user can switch to
- * the signin page without typing their email again.
+ * Happy path: create row → fire welcome + verification mail →
+ * `signIn` redirect to /konto.
+ *
+ * Duplicate-email path: do NOT tell the browser whether the address
+ * was actually on file (same anti-enumeration discipline as
+ * password-reset). Instead, send a courtesy e-mail to the real owner
+ * with a password-reset link, so if they were the one trying to sign
+ * up they end up in the right place. The signup page continues to
+ * render ?error=email_exists so anyone watching the browser cannot
+ * learn more than they already knew by typing the email.
  */
 
 export async function signupAction(formData: FormData): Promise<void> {
@@ -42,6 +51,13 @@ export async function signupAction(formData: FormData): Promise<void> {
     // password) against the budget - shape errors are typos.
     if (result.reason === "email_exists") {
       await recordCustomerAuthFailure();
+      // Fire the courtesy mail to the real owner. Never throws.
+      await sendExistingAccountNoticeEmail(email).catch((err) => {
+        console.error(
+          `[signup] existing-account notice dispatch failed:`,
+          err,
+        );
+      });
     }
     redirect(`/konto/registrieren?error=${result.reason}`);
   }

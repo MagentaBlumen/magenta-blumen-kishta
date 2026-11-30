@@ -681,6 +681,71 @@ export function welcomeVerifyEmail(
   return { subject, html, text };
 }
 
+/**
+ * "Signup attempted on an existing email" courtesy mail. Sent when
+ * someone submits the signup form with an address that's already a
+ * customer. Deliberately does NOT confirm to the signup page that the
+ * email was already registered (standard anti-enumeration — the page
+ * shows the same `?error=email_exists` as before, which happens to be
+ * misleading-in-the-safe-direction).
+ *
+ * The mail nudges the real account owner toward the password-reset
+ * flow if they genuinely forgot they already had an account, and
+ * leaves the "it wasn't me" case with the shop's phone number.
+ */
+export function existingAccountNoticeEmail(
+  c: AccountEmailCustomer,
+  resetUrl: string,
+): { subject: string; html: string; text: string } {
+  const name = displayName(c);
+  const subject = "Sie haben bereits ein Konto bei Magenta Blumen";
+  const html = accountShell({
+    heading: "Konto besteht bereits.",
+    body: `
+      <p style="margin:0 0 12px;font-size:15px;line-height:1.6;">
+        Guten Tag ${escapeHtml(name)},
+      </p>
+      <p style="margin:0 0 12px;font-size:15px;line-height:1.6;">
+        Es hat gerade jemand versucht, mit Ihrer E-Mail-Adresse ein
+        neues Konto bei Magenta Blumen zu eröffnen. Ein Konto mit
+        dieser Adresse existiert bereits.
+      </p>
+      <p style="margin:0 0 12px;font-size:15px;line-height:1.6;">
+        Falls Sie das waren und Ihr Passwort nicht mehr wissen,
+        können Sie es hier neu setzen:
+      </p>
+      <p style="margin:16px 0 20px;">
+        <a href="${resetUrl}" style="display:inline-block;padding:12px 20px;background:#a0185a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;letter-spacing:0.04em;">
+          Passwort neu setzen
+        </a>
+      </p>
+      <p style="margin:0;font-size:12px;line-height:1.6;color:#4f6752;">
+        War das nicht Sie? Dann können Sie diese Mail einfach
+        ignorieren — Ihr Konto wurde nicht angetastet. Bei Zweifeln
+        rufen Sie uns an unter
+        <a href="tel:+41565565609" style="color:#a0185a;">056 556 56 09</a>.
+      </p>
+    `,
+  });
+  const text = [
+    `Magenta Blumen — Konto besteht bereits`,
+    ``,
+    `Guten Tag ${name},`,
+    ``,
+    `Es hat gerade jemand versucht, mit Ihrer E-Mail-Adresse ein neues Konto bei Magenta Blumen zu eröffnen. Ein Konto mit dieser Adresse existiert bereits.`,
+    ``,
+    `Falls Sie das waren und Ihr Passwort nicht mehr wissen, können Sie es neu setzen:`,
+    resetUrl,
+    ``,
+    `War das nicht Sie? Ignorieren Sie diese Mail — Ihr Konto wurde nicht angetastet.`,
+    ``,
+    `Bei Fragen: 056 556 56 09 oder info@magenta-blumen.ch`,
+    ``,
+    `Magenta Blumen - Kishta · Zürcherstrasse 142 · 5432 Neuenhof · CHE-363.951.581 MWST`,
+  ].join("\n");
+  return { subject, html, text };
+}
+
 export function passwordResetEmail(
   c: AccountEmailCustomer,
   resetUrl: string,

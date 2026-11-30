@@ -21,6 +21,7 @@ import {
   buyerStatusEmail,
   contactFormAckEmail,
   contactFormShopEmail,
+  existingAccountNoticeEmail,
   passwordChangedEmail,
   passwordResetEmail,
   paymentFailedEmail,
@@ -372,6 +373,73 @@ export async function sendWelcomeEmail(
       `[email] sendWelcomeEmail threw for customer ${customerId}:`,
       err,
     );
+    return "failed";
+  }
+}
+
+/**
+ * Courtesy mail for "someone tried to sign up with an email that is
+ * already a customer". Looks the real row up by lowercased email,
+ * mints a password-reset token so the legitimate owner can take the
+ * account back if the attempt was them, and sends.
+ *
+ * Returns `"skipped"` for unknown or anonymised emails so the signup
+ * action never tells a stranger whether an address is on file.
+ *
+ * Never throws. Awaited by the caller; a Resend outage must not
+ * break the signup error redirect that follows.
+ */
+export async function sendExistingAccountNoticeEmail(
+  emailRaw: string,
+  dbClient: DbClient = defaultDb,
+): Promise<Outcome> {
+  if (!isEmailConfigured()) return "skipped";
+  const email = emailRaw.trim().toLowerCase();
+  if (!email) return "failed";
+  try {
+    const [row] = await dbClient
+      .select({
+        id: customer.id,
+        email: customer.email,
+        firstName: customer.firstName,
+        lastName: customer.lastName,
+        passwordHash: customer.passwordHash,
+        anonymisedAt: customer.anonymisedAt,
+      })
+      .from(customer)
+      .where(sql`lower(${customer.email}) = ${email}`)
+      .limit(1);
+
+    // No row, or anonymised row → silently skip. The signup action
+    // still renders the generic "email exists" error so the browser
+    // flow doesn't reveal whether this address was on file.
+    if (!row || row.anonymisedAt) return "skipped";
+
+    const token = createPasswordResetToken(row.id, row.passwordHash);
+    const resetUrl = `${siteUrl()}/konto/passwort-zuruecksetzen/${token}`;
+    const tmpl = existingAccountNoticeEmail(row, resetUrl);
+
+    const from = fromAddress();
+    if (!resend || !from) return "failed";
+    const replyTo = shopAddress() ?? from;
+    const { error } = await resend.emails.send({
+      from,
+      to: row.email,
+      replyTo,
+      subject: tmpl.subject,
+      html: tmpl.html,
+      text: tmpl.text,
+    });
+    if (error) {
+      console.error(
+        `[email] existing-account notice send failed for ${row.email}:`,
+        error,
+      );
+      return "failed";
+    }
+    return "sent";
+  } catch (err) {
+    console.error(`[email] sendExistingAccountNoticeEmail threw:`, err);
     return "failed";
   }
 }
