@@ -57,12 +57,20 @@ jobs:
 
       - name: Apply schema + seeds
         # These are the same files used in local dev + prod - a single
-        # source of truth. Order matters: migration first, then base
-        # seed (settings, categories, colours, tax rates), then zones.
+        # source of truth. Order matters: init + every follow-up
+        # migration first, then base seed (settings, categories,
+        # colours, tax rates), then zones.
+        #
+        # The `drizzle/*.sql` glob covers 0000_init and every
+        # 000N_*.sql follow-up. psql is being fed them in the glob's
+        # lexicographic order, which matches drizzle's numbering.
         env:
           PGPASSWORD: magenta_dev
         run: |
-          psql -h localhost -U magenta -d magenta_blumen -v ON_ERROR_STOP=1 -f drizzle/0000_init.sql
+          for f in drizzle/0*.sql; do
+            echo "Applying $f"
+            psql -h localhost -U magenta -d magenta_blumen -v ON_ERROR_STOP=1 -f "$f"
+          done
           psql -h localhost -U magenta -d magenta_blumen -v ON_ERROR_STOP=1 -f drizzle/seed/01-base.sql
           psql -h localhost -U magenta -d magenta_blumen -v ON_ERROR_STOP=1 -f drizzle/seed/02-delivery-zones.sql
 
