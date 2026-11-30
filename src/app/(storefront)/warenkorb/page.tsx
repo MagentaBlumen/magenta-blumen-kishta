@@ -16,14 +16,18 @@ export const metadata: Metadata = {
 };
 
 // Default global minimum from delivery_zone.min_order_gross.default.
-// Per-zone minima (Untersiggenthal 50, Brugg 50-60) get re-checked at
-// /kasse/lieferung once the customer picks a PLZ.
+// Per-zone minima (Brugg CHF 50) get re-checked at /kasse/lieferung
+// once the customer picks a PLZ.
 const DEFAULT_MIN_ORDER_GROSS = 40;
 
-// Shown as an estimate in the cart. Real fee resolves in /kasse/lieferung
-// from delivery_zone once PLZ + Ortschaft are known.
+// Shown in the cart as a copy-level promise, not a number. We DO
+// know whether the subtotal already qualifies for free delivery (one
+// global threshold applies to every zone), so that branch is exact.
+// Below the threshold we deliberately show "ab Zone berechnet" rather
+// than a hardcoded CHF value — zones range CHF 8-20 and inventing a
+// midpoint confuses the total the customer sees. The real fee
+// resolves at /kasse/lieferung once PLZ + Ortschaft are known.
 const FREE_SHIPPING_FROM = 120;
-const ESTIMATE_DELIVERY_FEE = 12;
 
 export default async function CartPage() {
   const cart = await hydrateCart();
@@ -44,8 +48,6 @@ export default async function CartPage() {
   const shortfall = Math.max(0, DEFAULT_MIN_ORDER_GROSS - subtotalNum);
   const anySoldOut = cart.lines.some((l) => !l.isAvailable);
   const qualifiesFreeShipping = subtotalNum >= FREE_SHIPPING_FROM;
-  const feeNum = qualifiesFreeShipping ? 0 : ESTIMATE_DELIVERY_FEE;
-  const totalNum = subtotalNum + feeNum;
   const nextSlot = getNextDeliverySlot();
 
   return (
@@ -85,8 +87,6 @@ export default async function CartPage() {
 
         <CartSummary
           subtotalNum={subtotalNum}
-          feeNum={feeNum}
-          totalNum={totalNum}
           qualifiesFreeShipping={qualifiesFreeShipping}
           belowMinimum={belowMinimum}
           shortfall={shortfall}
@@ -177,8 +177,6 @@ function CartLineRow({ line: l }: { line: HydratedCart["lines"][number] }) {
 
 function CartSummary({
   subtotalNum,
-  feeNum,
-  totalNum,
   qualifiesFreeShipping,
   belowMinimum,
   shortfall,
@@ -186,8 +184,6 @@ function CartSummary({
   nextSlotLabel,
 }: {
   subtotalNum: number;
-  feeNum: number;
-  totalNum: number;
   qualifiesFreeShipping: boolean;
   belowMinimum: boolean;
   shortfall: number;
@@ -214,27 +210,35 @@ function CartSummary({
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-[#EBDDC9]">Lieferung</dt>
+            {/* Zone fees range CHF 8-20; no honest number here before
+                the customer picks a PLZ. We say "wird an der Kasse
+                berechnet" rather than inventing a midpoint, which
+                was over-stating the total by up to CHF 4. */}
             <dd
               className={`m-0 ${
                 qualifiesFreeShipping
                   ? "text-[#9BE3A8] font-semibold"
-                  : "tabular-nums"
+                  : "text-[#EBDDC9]"
               }`}
             >
               {qualifiesFreeShipping
                 ? "Gratis"
-                : `ab ${formatChf(feeNum.toFixed(2))}`}
+                : "wird an der Kasse berechnet"}
             </dd>
           </div>
         </dl>
 
         <div className="flex items-baseline justify-between gap-4 pt-[18px] border-t border-white/20">
           <span className="flex flex-col gap-0.5">
-            <strong className="text-[15px] font-semibold">Total</strong>
-            <span className="text-[12px] text-[#D9C4A8]">inkl. MwSt.</span>
+            <strong className="text-[15px] font-semibold">Zwischensumme</strong>
+            <span className="text-[12px] text-[#D9C4A8]">
+              {qualifiesFreeShipping
+                ? "inkl. MwSt., gratis Lieferung"
+                : "inkl. MwSt., ohne Lieferung"}
+            </span>
           </span>
           <span className="font-display text-[32px] lg:text-[36px] leading-none whitespace-nowrap tabular-nums">
-            {formatChf(totalNum.toFixed(2))}
+            {formatChf(subtotalNum.toFixed(2))}
           </span>
         </div>
 

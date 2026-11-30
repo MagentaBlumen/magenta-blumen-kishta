@@ -173,25 +173,57 @@ function StripeConfirmPanel({
   const elements = useElements();
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // PaymentElement loads async: Stripe fetches the payment-method
+  // panel, iframes it in, and only THEN does `complete`/`empty` have
+  // meaning. If the button renders before mount, clicking it fires
+  // confirmPayment against a half-mounted element — Stripe surfaces
+  // an opaque internal error and the UI looks broken. Tracking
+  // `ready` so the button can stay honest about when it'll actually
+  // do something.
+  const [ready, setReady] = useState(false);
 
   async function confirm() {
-    if (!stripe || !elements) return;
+    if (!stripe || !elements || !ready) return;
     setError(null);
     setConfirming(true);
+    // Guard against the user's inputs being incomplete — Stripe does
+    // validate on confirm, but running `elements.submit()` first gives
+    // us a clean inline error path instead of letting confirmPayment
+    // produce one.
+    const { error: submitErr } = await elements.submit();
+    if (submitErr) {
+      setError(submitErr.message ?? "Bitte prüfen Sie Ihre Angaben.");
+      setConfirming(false);
+      return;
+    }
     const returnUrl = `${window.location.origin}/kasse/erfolg?bestellnummer=${encodeURIComponent(orderNumber)}`;
     const { error: err } = await stripe.confirmPayment({
       elements,
       confirmParams: { return_url: returnUrl },
     });
+    // On success Stripe has already redirected the browser, so this
+    // code only runs on failure. Keep `confirming` false so the
+    // retry button is live again.
     if (err) {
       setError(err.message ?? "Zahlung konnte nicht abgeschlossen werden.");
     }
     setConfirming(false);
   }
 
+  const buttonDisabled = !stripe || !elements || !ready || confirming;
+
   return (
     <div className="flex flex-col gap-4">
-      <PaymentElement />
+      {!ready && (
+        <div className="flex items-center gap-3 text-[13px] text-sage">
+          <span
+            aria-hidden
+            className="w-4 h-4 border-2 border-rose/30 border-t-rose rounded-full animate-spin"
+          />
+          Zahlungsfeld wird geladen…
+        </div>
+      )}
+      <PaymentElement onReady={() => setReady(true)} />
       {error && (
         <p
           role="alert"
@@ -203,14 +235,17 @@ function StripeConfirmPanel({
       <button
         type="button"
         onClick={confirm}
-        disabled={!stripe || !elements || confirming}
+        disabled={buttonDisabled}
+        aria-busy={confirming}
         className="h-14 bg-rose text-ivory text-[16px] font-semibold tracking-[0.02em] hover:brightness-110 transition-[filter] disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {confirming
           ? "Zahlung wird verarbeitet…"
-          : method === "twint"
-            ? "Mit TWINT bezahlen"
-            : "Jetzt bezahlen"}
+          : !ready
+            ? "Einen Moment…"
+            : method === "twint"
+              ? "Mit TWINT bezahlen"
+              : "Jetzt bezahlen"}
       </button>
       <p className="m-0 text-[12px] text-sage leading-[1.5] text-center">
         Zahlung wird über Stripe abgewickelt. Wir speichern keine Kartendaten.

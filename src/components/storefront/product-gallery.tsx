@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { largeUrl, thumbUrl } from "@/lib/image-urls";
 
 type Image = {
@@ -15,16 +15,24 @@ type Image = {
  *
  * Layout collapses on mobile: thumbs move under the main image as a
  * horizontal scroll row. The Figma has 3/4 portrait aspect for the
- * main image . bouquets and stems photograph tall.
+ * main image — bouquets and stems photograph tall.
+ *
+ * `overlay` renders inside the main-image frame (absolutely positioned),
+ * so an availability chip pins to the hero image's top-left and not to
+ * the whole gallery's wrapper. The previous callsite kept the chip in
+ * the PDP and positioned it against the gallery's outer div, which on
+ * products with ≥2 images landed the chip over the thumbnail strip.
  */
 export function ProductGallery({
   images,
   productName,
   showSoldOut,
+  overlay,
 }: {
   images: Image[];
   productName: string;
   showSoldOut: boolean;
+  overlay?: ReactNode;
 }) {
   const [selected, setSelected] = useState(0);
 
@@ -75,6 +83,11 @@ export function ProductGallery({
           alt={active.altDe ?? productName}
           className="w-full aspect-[3/4] object-cover block"
         />
+        {overlay && (
+          <div className="absolute top-4 left-4 right-4 flex items-start justify-between gap-3 pointer-events-none">
+            <div className="pointer-events-auto">{overlay}</div>
+          </div>
+        )}
         {showSoldOut && (
           <span className="absolute top-4 right-4 bg-ivory/95 text-bark text-[0.68rem] tracking-[0.14em] uppercase font-medium px-3 py-1.5">
             Ausverkauft

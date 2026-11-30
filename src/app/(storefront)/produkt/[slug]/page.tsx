@@ -124,19 +124,21 @@ export default async function ProductDetailPage({ params }: PageProps) {
       {/* ---------- Product: gallery + buy box ---------- */}
       <div className="flex flex-wrap items-start gap-12 lg:gap-16">
         <div className="flex-[7_1_480px] min-w-0 lg:sticky lg:top-6 flex flex-col gap-3">
-          {/* Gallery wrapped so an availability chip can overlay the
-              top-left corner of the image frame. ProductGallery itself
-              doesn't own badges. */}
-          <div className="relative">
-            <ProductGallery
-              images={images}
-              productName={p.nameDe}
-              showSoldOut={!p.isAvailable}
-            />
-            {p.isAvailable && p.pricingMode !== "enquiry" && (
-              <AvailabilityChip />
-            )}
-          </div>
+          {/* Availability chip rides INSIDE the gallery, pinned to the
+              main image's top-left corner. Passing it as `overlay` so
+              the ≥2-image case doesn't drop it over the thumbnail
+              strip (previous positioning bug: overlay relative to the
+              whole gallery wrapper). */}
+          <ProductGallery
+            images={images}
+            productName={p.nameDe}
+            showSoldOut={!p.isAvailable}
+            overlay={
+              p.isAvailable && p.pricingMode !== "enquiry" ? (
+                <AvailabilityChip />
+              ) : null
+            }
+          />
           <p className="text-[13px] text-sage leading-[1.5] m-0">
             Jedes Arrangement wird von Hand gebunden — Blumen können je
             nach Saison leicht abweichen.
@@ -286,8 +288,10 @@ export default async function ProductDetailPage({ params }: PageProps) {
 }
 
 function AvailabilityChip() {
+  // Positioning is owned by ProductGallery's `overlay` slot — this
+  // component is just the pill.
   return (
-    <div className="absolute top-4 left-4 inline-flex items-center gap-2 bg-ivory/95 backdrop-blur-sm rounded-full px-3.5 py-2 text-[13px] font-semibold text-bark shadow-sm">
+    <div className="inline-flex items-center gap-2 bg-ivory/95 backdrop-blur-sm rounded-full px-3.5 py-2 text-[13px] font-semibold text-bark shadow-sm">
       <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden />
       Heute lieferbar
     </div>
