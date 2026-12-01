@@ -87,6 +87,30 @@ export function AdminNav({ openOrderCount }: { openOrderCount: number }) {
       ),
     },
     {
+      href: "/admin/kategorien",
+      label: "Startseite",
+      match: (p) => p.startsWith("/admin/kategorien"),
+      icon: (
+        <svg
+          className="icon"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          <rect x="3" y="3" width="8" height="8" rx="1" />
+          <rect x="13" y="3" width="8" height="8" rx="1" />
+          <rect x="3" y="13" width="8" height="8" rx="1" />
+          <rect x="13" y="13" width="8" height="8" rx="1" />
+        </svg>
+      ),
+    },
+    {
       href: "/admin/kunden",
       label: "Kunden",
       match: (p) => p.startsWith("/admin/kunden"),

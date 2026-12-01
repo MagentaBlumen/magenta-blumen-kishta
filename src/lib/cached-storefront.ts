@@ -1,6 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   attribute,
@@ -65,11 +65,56 @@ export async function tolerateBuildFailure<T>(
 
 // ---------- Featured products (home page) ----------
 
+/**
+ * Two-mode return:
+ *   - `curated: true`  -> at least one product has `is_featured = true`,
+ *     ordered by `featured_sort_order`. The heading can honestly claim
+ *     curation.
+ *   - `curated: false` -> nobody flagged anything yet. We fall back to
+ *     the eight newest published products so the home page never shows
+ *     an empty grid on a populated catalogue. The heading MUST switch
+ *     in this case — see src/app/(storefront)/page.tsx. Lying about
+ *     curation is what made task 27 necessary in the first place.
+ *
+ * `products` is empty in both branches only when the catalogue itself
+ * is empty; the home page's empty-state copy still applies then.
+ */
+export type FeaturedProducts = {
+  curated: boolean;
+  products: ProductCardData[];
+};
+
 export const getFeaturedProducts = unstable_cache(
-  async (): Promise<ProductCardData[]> =>
+  async (): Promise<FeaturedProducts> =>
     tolerateBuildFailure(
       async () => {
-        const rows = await db
+        const curatedRows = await db
+          .select({
+            id: product.id,
+            slug: product.slug,
+            nameDe: product.nameDe,
+            pricingMode: product.pricingMode,
+            isAvailable: product.isAvailable,
+          })
+          .from(product)
+          .where(
+            and(
+              eq(product.isFeatured, true),
+              eq(product.isArchived, false),
+              eq(product.isOnlineOrderable, true),
+            ),
+          )
+          .orderBy(asc(product.featuredSortOrder), asc(product.nameDe))
+          .limit(8);
+
+        if (curatedRows.length > 0) {
+          return {
+            curated: true,
+            products: await enrichProducts(curatedRows),
+          };
+        }
+
+        const newestRows = await db
           .select({
             id: product.id,
             slug: product.slug,
@@ -86,9 +131,13 @@ export const getFeaturedProducts = unstable_cache(
           )
           .orderBy(desc(product.createdAt))
           .limit(8);
-        return enrichProducts(rows);
+
+        return {
+          curated: false,
+          products: await enrichProducts(newestRows),
+        };
       },
-      [],
+      { curated: false, products: [] },
       "getFeaturedProducts",
     ),
   ["storefront:featured"],
@@ -97,8 +146,17 @@ export const getFeaturedProducts = unstable_cache(
 
 // ---------- Home page occasion tiles ----------
 
+/**
+ * Categories flagged for the home-page occasion grid. `home_image_url`
+ * acts as the eligibility gate - NULL means "not featured on home" -
+ * and `home_sort_order` sets the display order. Up to four tiles.
+ *
+ * Returns an empty array until Sandra sets at least one home image in
+ * the admin; the home page falls back to a plain-text "Nach Anlass"
+ * section header in that case.
+ */
 export const getHomeOccasionCategories = unstable_cache(
-  async (slugs: string[]) =>
+  async () =>
     tolerateBuildFailure(
       () =>
         db
@@ -106,9 +164,17 @@ export const getHomeOccasionCategories = unstable_cache(
             id: category.id,
             slug: category.slug,
             nameDe: category.nameDe,
+            homeImageUrl: category.homeImageUrl,
           })
           .from(category)
-          .where(inArray(category.slug, slugs)),
+          .where(
+            and(
+              eq(category.isOrderableOnline, true),
+              isNotNull(category.homeImageUrl),
+            ),
+          )
+          .orderBy(asc(category.homeSortOrder), asc(category.nameDe))
+          .limit(4),
       [],
       "getHomeOccasionCategories",
     ),

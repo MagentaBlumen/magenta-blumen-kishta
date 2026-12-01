@@ -35,6 +35,8 @@ type ProductInitial = {
   isOnlineOrderable: boolean;
   isAddon: boolean;
   isArchived: boolean;
+  isFeatured: boolean;
+  featuredSortOrder: number;
   leadTimeDays: number;
   sortOrder: number;
 };
@@ -158,6 +160,26 @@ export function ProductForm({
             />
           ))}
         </div>
+      </Card>
+
+      {/* Home-page curation. Replaces the old "most-recently-added"
+          mechanism — see docs/launch-tasks.md task 27. */}
+      <Card
+        title="Startseite"
+        hint="Zeigt das Produkt oben auf der Startseite unter «Die schönsten Blumen dieser Woche»."
+      >
+        <Toggle
+          name="isFeatured"
+          defaultChecked={product?.isFeatured ?? false}
+          label="Auf Startseite zeigen"
+        />
+        <Field
+          label="Reihenfolge Startseite"
+          name="featuredSortOrder"
+          type="number"
+          defaultValue={String(product?.featuredSortOrder ?? 0)}
+          hint="Kleinere Zahl zuerst. Nur relevant, wenn oben aktiv."
+        />
       </Card>
 
       {/* Flags */}

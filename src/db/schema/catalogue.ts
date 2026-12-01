@@ -34,6 +34,23 @@ export const category = pgTable(
     isSeasonal: boolean('is_seasonal').notNull().default(false),
     activeFrom: date('active_from'),
     activeTo: date('active_to'),
+
+    /**
+     * Home-page curation. When NOT NULL, this category is eligible for the
+     * occasion-tile grid on `/` (ordered by `home_sort_order`). NULL means
+     * the category is not featured on the home page - this is the gate, not
+     * a separate boolean.
+     *
+     * The home page previously relied on a hardcoded slug list + image map in
+     * `src/app/(storefront)/page.tsx`; renaming or deactivating a category
+     * made a tile vanish with no signal. Driving it from the DB fixes that.
+     *
+     * URL points at R2 (Cloudflare object storage). Admin upload target
+     * convention: `categories/<slug>/home.jpg` (see
+     * src/app/(admin)/admin/kategorien/[id]/_actions when it lands).
+     */
+    homeImageUrl: text('home_image_url'),
+    homeSortOrder: integer('home_sort_order').notNull().default(0),
   },
   (t) => [index('category_kind_sort_idx').on(t.kind, t.sortOrder)],
 );
@@ -79,6 +96,20 @@ export const product = pgTable(
     sortOrder: integer('sort_order').notNull().default(0),
 
     /**
+     * Home-page curation flag. When true the product is eligible for the
+     * "Die schönsten Blumen dieser Woche" grid on `/`, ordered by
+     * `featured_sort_order`. Before this column the home page silently
+     * returned the 8 most recently added products under that heading - a
+     * claim the mechanism did not perform.
+     *
+     * Boolean rather than tier/campaign shape: Sandra needs
+     * "show on home" / "don't". If scheduled campaigns ever land we'll
+     * add a `home_feature` side table, not an enum here.
+     */
+    isFeatured: boolean('is_featured').notNull().default(false),
+    featuredSortOrder: integer('featured_sort_order').notNull().default(0),
+
+    /**
      * Archived products vanish from the admin list and the storefront but the
      * row survives, because order_line.product_id still points at it.
      * NEVER hard-delete a product that has ever been ordered - that is what
@@ -100,6 +131,12 @@ export const product = pgTable(
   (t) => [
     index('product_available_idx').on(t.isAvailable, t.isOnlineOrderable, t.isArchived),
     index('product_sort_idx').on(t.sortOrder),
+    // Partial index: the home-page query reads only featured products. On
+    // a ~100-row table it's not load-bearing today, but spelling the
+    // intent out keeps the plan stable as the catalogue grows.
+    index('product_featured_idx')
+      .on(t.featuredSortOrder, t.nameDe)
+      .where(sql`${t.isFeatured} AND NOT ${t.isArchived} AND ${t.isOnlineOrderable}`),
   ],
 );
 

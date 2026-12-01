@@ -76,6 +76,8 @@ type ParsedProductForm = {
   isOnlineOrderable: boolean;
   isAddon: boolean;
   isArchived: boolean;
+  isFeatured: boolean;
+  featuredSortOrder: number;
   leadTimeDays: number;
   sortOrder: number;
   categoryIds: number[];
@@ -117,6 +119,8 @@ function parseProductForm(formData: FormData): ParsedProductForm {
     isOnlineOrderable: formData.get("isOnlineOrderable") === "on",
     isAddon: formData.get("isAddon") === "on",
     isArchived: formData.get("isArchived") === "on",
+    isFeatured: formData.get("isFeatured") === "on",
+    featuredSortOrder: numFromForm(formData, "featuredSortOrder", 0),
     leadTimeDays: numFromForm(formData, "leadTimeDays", 0),
     sortOrder: numFromForm(formData, "sortOrder", 0),
     categoryIds: formData
@@ -308,6 +312,8 @@ export async function createProduct(formData: FormData) {
         isOnlineOrderable: values.isOnlineOrderable,
         isAddon: values.isAddon,
         isArchived: values.isArchived,
+        isFeatured: values.isFeatured,
+        featuredSortOrder: values.featuredSortOrder,
         leadTimeDays: values.leadTimeDays,
         sortOrder: values.sortOrder,
       })
@@ -383,6 +389,8 @@ export async function updateProduct(id: number, formData: FormData) {
         isOnlineOrderable: values.isOnlineOrderable,
         isAddon: values.isAddon,
         isArchived: values.isArchived,
+        isFeatured: values.isFeatured,
+        featuredSortOrder: values.featuredSortOrder,
         leadTimeDays: values.leadTimeDays,
         sortOrder: values.sortOrder,
         updatedAt: new Date(),

@@ -140,6 +140,21 @@ INSERT INTO category (slug, name_de, kind, sort_order, is_orderable_online) VALU
 ON CONFLICT (slug) DO NOTHING;
 
 
+-- Occasion-tile defaults for the home page curation grid (task 27).
+-- Restores the pre-0003 look: four tiles at /images/*.jp*g, same order
+-- as the old `HOME_OCCASION_SLUGS` hardcoded in page.tsx.
+--
+-- UPDATE, not INSERT: the rows above already exist. Re-running the
+-- seed re-applies these defaults, overwriting any admin edit. That's
+-- intentional for dev: `docker compose down -v && apply seeds` gives
+-- a known home-page layout. Prod does not re-run seeds, so Sandra's
+-- image uploads in /admin/kategorien stay put.
+UPDATE category SET home_image_url = '/images/birthday.jpg',   home_sort_order = 1 WHERE slug = 'geburtstag';
+UPDATE category SET home_image_url = '/images/valentines.jpeg', home_sort_order = 2 WHERE slug = 'liebe';
+UPDATE category SET home_image_url = '/images/danke.jpg',      home_sort_order = 3 WHERE slug = 'danke';
+UPDATE category SET home_image_url = '/images/funeral.jpg',    home_sort_order = 4 WHERE slug = 'trauer';
+
+
 -- ---------------------------------------------------------------------
 -- 7. Categories - seasonal
 -- ---------------------------------------------------------------------

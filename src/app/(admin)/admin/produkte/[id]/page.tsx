@@ -169,6 +169,8 @@ export default async function EditProductPage({ params, searchParams }: PageProp
           isOnlineOrderable: isDraft ? true : productRow.isOnlineOrderable,
           isAddon: productRow.isAddon,
           isArchived: isDraft ? false : productRow.isArchived,
+          isFeatured: isDraft ? false : productRow.isFeatured,
+          featuredSortOrder: productRow.featuredSortOrder,
           leadTimeDays: productRow.leadTimeDays,
           sortOrder: productRow.sortOrder,
         }}

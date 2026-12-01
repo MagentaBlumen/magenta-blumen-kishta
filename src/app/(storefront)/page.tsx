@@ -25,36 +25,35 @@ export const metadata: Metadata = {
   },
 };
 
-// Hardcoded imagery for occasion tiles. When the category schema grows
-// an image_url column we swap this for a DB read. Skipping the schema
-// change until the design settles.
-// Images for occasion tiles from /public/images.
-const OCCASION_TILE_IMAGES: Record<string, string> = {
-  geburtstag: "/images/birthday.jpg",
-  liebe: "/images/valentines.jpeg",
-  danke: "/images/danke.jpg",
-  trauer: "/images/funeral.jpg",
-};
-
-const HOME_OCCASION_SLUGS = ["geburtstag", "liebe", "danke", "trauer"];
-
 export default async function HomePage() {
   const [occasionRows, featured] = await Promise.all([
-    getHomeOccasionCategories(HOME_OCCASION_SLUGS),
+    getHomeOccasionCategories(),
     getFeaturedProducts(),
   ]);
 
-  const occasionsInOrder = HOME_OCCASION_SLUGS.flatMap((slug) => {
-    const row = occasionRows.find((r) => r.slug === slug);
-    if (!row) return [];
-    return [
-      {
-        slug: row.slug,
-        nameDe: row.nameDe,
-        imageUrl: OCCASION_TILE_IMAGES[row.slug] ?? "",
-      },
-    ];
-  });
+  // The DB now drives occasion tiles via category.home_image_url +
+  // home_sort_order (admin: Kategorien). Until Sandra sets any home
+  // image, this returns [] and the section renders its header only.
+  const occasionsInOrder = occasionRows.map((row) => ({
+    slug: row.slug,
+    nameDe: row.nameDe,
+    imageUrl: row.homeImageUrl ?? "",
+  }));
+
+  // Featured heading swaps on whether anything is actually curated.
+  // `featured.curated` is true iff at least one product has
+  // is_featured = true; otherwise getFeaturedProducts fell back to
+  // the newest-8. Task 27's whole point was not claiming curation
+  // that didn't happen, so the heading tracks the state.
+  const featuredEyebrow = featured.curated
+    ? "Aktuell im Laden"
+    : "Neu im Shop";
+  const featuredHeadingMain = featured.curated
+    ? "Die schönsten Blumen"
+    : "Zuletzt";
+  const featuredHeadingItalic = featured.curated
+    ? "dieser Woche"
+    : "hinzugekommen";
 
   return (
     <>
@@ -76,11 +75,11 @@ export default async function HomePage() {
         <div className="flex flex-col lg:flex-row lg:items-end justify-between mb-10 lg:mb-14 gap-6">
           <div>
             <p className="text-[0.68rem] tracking-[0.2em] uppercase text-sage font-medium mb-3">
-              Aktuell im Laden
+              {featuredEyebrow}
             </p>
             <h2 className="font-display font-light text-bark text-[clamp(2rem,4vw,3.2rem)] leading-[1.1]">
-              Die schönsten Blumen<br />
-              <em>dieser Woche</em>
+              {featuredHeadingMain}<br />
+              <em>{featuredHeadingItalic}</em>
             </h2>
           </div>
           <div className="flex gap-2 flex-wrap">
@@ -102,44 +101,52 @@ export default async function HomePage() {
           </div>
         </div>
 
-        {featured.length === 0 ? (
+        {featured.products.length === 0 ? (
+          // The catalogue itself is empty. Both the curated query and
+          // the newest-fallback came back empty.
           <div className="border border-dashed border-mist p-12 text-center text-sage text-[0.85rem]">
-            Noch keine Produkte im Shop. Kommen Sie bald wieder vorbei.
+            Noch keine Produkte im Shop. Stöbern Sie in den Kategorien oben.
           </div>
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-10">
-            {featured.map((p) => (
+            {featured.products.map((p) => (
               <ProductCard key={p.slug} product={p} />
             ))}
           </div>
         )}
       </section>
 
-      {/* -------- Occasion tiles -------- */}
-      <section className="bg-cream py-16 lg:py-24">
-        <div className="max-w-7xl mx-auto px-4 lg:px-6">
-          <div className="text-center mb-10 lg:mb-14">
-            <p className="text-[0.68rem] tracking-[0.2em] uppercase text-sage font-medium mb-3">
-              Nach Anlass shoppen
-            </p>
-            <h2 className="font-display font-light text-bark text-[clamp(1.8rem,3.5vw,2.8rem)] leading-[1.1]">
-              Blumen für jeden <em>besonderen Moment</em>
-            </h2>
+      {/* -------- Occasion tiles --------
+          Driven by category.home_image_url + home_sort_order. The
+          section renders only when at least one category has a home
+          image set; otherwise the home page skips it entirely so an
+          empty grid never ships. */}
+      {occasionsInOrder.length > 0 && (
+        <section className="bg-cream py-16 lg:py-24">
+          <div className="max-w-7xl mx-auto px-4 lg:px-6">
+            <div className="text-center mb-10 lg:mb-14">
+              <p className="text-[0.68rem] tracking-[0.2em] uppercase text-sage font-medium mb-3">
+                Nach Anlass shoppen
+              </p>
+              <h2 className="font-display font-light text-bark text-[clamp(1.8rem,3.5vw,2.8rem)] leading-[1.1]">
+                Blumen für jeden <em>besonderen Moment</em>
+              </h2>
+            </div>
+            <div className="hidden lg:grid lg:grid-cols-4 gap-3">
+              {occasionsInOrder.map((occ) => (
+                <OccasionTile key={occ.slug} occasion={occ} />
+              ))}
+            </div>
+            <div className="lg:hidden flex gap-3 overflow-x-auto pb-2" style={{ scrollSnapType: "x mandatory" }}>
+              {occasionsInOrder.map((occ) => (
+                <div key={occ.slug + "-m"} className="flex-shrink-0 w-40" style={{ scrollSnapAlign: "start" }}>
+                  <OccasionTile occasion={occ} />
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="hidden lg:grid lg:grid-cols-4 gap-3">
-            {occasionsInOrder.map((occ) => (
-              <OccasionTile key={occ.slug} occasion={occ} />
-            ))}
-          </div>
-          <div className="lg:hidden flex gap-3 overflow-x-auto pb-2" style={{ scrollSnapType: "x mandatory" }}>
-            {occasionsInOrder.map((occ) => (
-              <div key={occ.slug + "-m"} className="flex-shrink-0 w-40" style={{ scrollSnapAlign: "start" }}>
-                <OccasionTile occasion={occ} />
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* -------- Editorial feature -------- */}
       <EditorialFeature />
