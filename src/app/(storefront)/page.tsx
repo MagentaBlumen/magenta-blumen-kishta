@@ -5,6 +5,7 @@ import { TrustStrip } from "@/components/storefront/trust-strip";
 import { OccasionTile } from "@/components/storefront/occasion-tile";
 import { EditorialFeature } from "@/components/storefront/editorial-feature";
 import { ProductCard } from "@/components/storefront/product-card";
+import { DeliveryCheck } from "@/components/storefront/delivery-check";
 import {
   getFeaturedProducts,
   getHomeOccasionCategories,
@@ -59,6 +60,16 @@ export default async function HomePage() {
     <>
       <Hero />
       <TrustStrip />
+
+      {/* -------- Delivery check band --------
+          Client-side island so the cached home-page shell stays
+          cached. See /api/plz for the hydration endpoint. Informs
+          only — doesn't gate access to anything below. */}
+      <section className="bg-ivory border-b border-mist py-8 lg:py-12">
+        <div className="max-w-7xl mx-auto px-4 lg:px-6">
+          <DeliveryCheck variant="home" />
+        </div>
+      </section>
 
       {/* -------- Featured products -------- */}
       <section className="max-w-7xl mx-auto px-4 lg:px-6 py-16 lg:py-24">

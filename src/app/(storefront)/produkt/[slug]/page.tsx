@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DeliveryCheck } from "@/components/storefront/delivery-check";
 import { PdpDeliveryTimeline } from "@/components/storefront/pdp-delivery-timeline";
 import { ProductBuyBox } from "@/components/storefront/product-buy-box";
 import { ProductCard } from "@/components/storefront/product-card";
@@ -165,7 +166,7 @@ export default async function ProductDetailPage({ params }: PageProps) {
 
             {p.pricingMode !== "enquiry" && (
               <p className="m-0 text-[14px] text-bark/70">
-                Lieferung im Aargau ab CHF 12 ·{" "}
+                Lieferung in 27 Aargauer Postleitzahlen ·{" "}
                 <strong className="font-semibold text-bark">
                   gratis ab CHF 120
                 </strong>
@@ -197,6 +198,12 @@ export default async function ProductDetailPage({ params }: PageProps) {
               {colours.map((c) => c.nameDe).join(", ")}
             </span>
           )}
+
+          {/* Delivery check — client island, so the ISR shell of
+              this page stays cached. Informs only; checkout re-asks
+              for the PLZ and does the authoritative resolve under
+              FOR UPDATE. */}
+          {p.pricingMode !== "enquiry" && <DeliveryCheck variant="pdp" />}
 
           {/* Delivery timeline — horizontal, informational. Real slot
               selection happens at /kasse/lieferung under FOR UPDATE. */}
