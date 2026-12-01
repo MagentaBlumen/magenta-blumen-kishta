@@ -140,9 +140,22 @@ export default async function ProductDetailPage({ params }: PageProps) {
               ) : null
             }
           />
+          {/* Substitution note — same substance as AGB §2 so the
+              promise here and the one in the terms can't drift. The
+              AGB link lets a curious buyer read the full clause
+              rather than discovering it after a purchase. */}
           <p className="text-[13px] text-sage leading-[1.5] m-0">
-            Jedes Arrangement wird von Hand gebunden — Blumen können je
-            nach Saison leicht abweichen.
+            Jeder Strauss wird von Hand gebunden. Einzelne Blüten können
+            saisonal und nach Verfügbarkeit leicht von der Abbildung
+            abweichen — Form, Grösse und Farbfamilie bleiben wie
+            gezeigt.{" "}
+            <Link
+              href="/agb"
+              className="underline underline-offset-2 hover:text-rose transition-colors"
+            >
+              Details
+            </Link>
+            .
           </p>
         </div>
 

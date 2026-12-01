@@ -21,17 +21,24 @@ export function parseNumeric(input: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** "35.00" -> "CHF 35.00". Null / invalid -> "-". */
+// Em dash for the "no value" placeholder. A bare "." was shipping to
+// production as a single full stop in place of a price — ugly and
+// confusing. Callers that need a specific narrative fallback like
+// "Preis auf Anfrage" should branch on `parseNumeric(input) === null`
+// themselves rather than relying on this dash.
+const EMPTY_PRICE = "—";
+
+/** "35.00" -> "CHF 35.00". Null / invalid -> an em dash. */
 export function formatChf(input: string | null | undefined): string {
   const n = parseNumeric(input);
-  if (n == null) return ".";
+  if (n == null) return EMPTY_PRICE;
   return `CHF ${n.toFixed(2)}`;
 }
 
 /** For product cards where multiple variants exist: "ab CHF 35.00". */
 export function formatChfFrom(input: string | null | undefined): string {
   const n = parseNumeric(input);
-  if (n == null) return ".";
+  if (n == null) return EMPTY_PRICE;
   return `ab CHF ${n.toFixed(2)}`;
 }
 

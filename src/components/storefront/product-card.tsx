@@ -83,11 +83,17 @@ export function ProductCard({ product }: { product: ProductCardData }) {
 }
 
 function renderPrice(product: ProductCardData): string {
-  if (product.pricingMode === "enquiry") return "Auf Anfrage";
+  if (product.pricingMode === "enquiry") return "Preis auf Anfrage";
   if (product.pricingMode === "per_unit") {
     const p = product.variantPrices[0];
-    return p ? `${formatChf(p)} / Stück` : ".";
+    // A per-unit product with no resolvable price — missing seed,
+    // deleted variant, unset priceGross. Previously rendered as a
+    // single full stop; now matches the enquiry copy.
+    return p ? `${formatChf(p)} / Stück` : "Preis auf Anfrage";
   }
   const min = minPrice(product.variantPrices);
+  // Variant-priced product with zero resolvable prices — same
+  // scenario, same honest fallback.
+  if (min == null) return "Preis auf Anfrage";
   return product.variantPrices.length > 1 ? formatChfFrom(min) : formatChf(min);
 }
