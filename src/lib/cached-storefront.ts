@@ -385,7 +385,7 @@ export const getAllCategoriesForSitemap = unstable_cache(
 
 // ---------- Shared enrichment (image + variant prices) ----------
 
-async function enrichProducts(
+export async function enrichProducts(
   products: Array<{
     id: number;
     slug: string;
