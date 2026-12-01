@@ -1,14 +1,21 @@
+import Link from "next/link";
+
 /**
  * Below-hero trust strip. 4 columns of icon + label + sub-label.
  * Copy rewritten from Figma's aspirational version to match reality
  * (per docs/storefront-copy-truth.md - no "Bestellung bis 14:00",
  * no "Lieferung am nächsten Tag", no international sourcing lies).
+ *
+ * The "Eigener Van" item is a Link to /lieferung-abholung — per
+ * task 24, that page is the single source of truth for zones,
+ * fees, cutoffs and opening hours.
  */
 
 type Item = {
   icon: React.ReactNode;
   label: string;
   sub: string;
+  href?: string;
 };
 
 const ITEMS: Item[] = [
@@ -32,6 +39,7 @@ const ITEMS: Item[] = [
     ),
     label: "Eigener Van",
     sub: "27 Postleitzahlen im Aargau",
+    href: "/lieferung-abholung",
   },
   {
     icon: (
@@ -59,17 +67,35 @@ export function TrustStrip() {
   return (
     <section className="border-y border-mist bg-cream">
       <div className="max-w-7xl mx-auto px-6 py-8 grid grid-cols-2 lg:grid-cols-4 gap-y-8 gap-x-4 text-center">
-        {ITEMS.map((item) => (
-          <div key={item.label} className="flex flex-col items-center gap-1">
-            <span className="text-rose flex items-center justify-center mb-0.5">
-              {item.icon}
-            </span>
-            <span className="text-[0.72rem] tracking-[0.12em] uppercase font-medium text-bark">
-              {item.label}
-            </span>
-            <span className="text-[0.72rem] text-sage">{item.sub}</span>
-          </div>
-        ))}
+        {ITEMS.map((item) => {
+          const body = (
+            <>
+              <span className="text-rose flex items-center justify-center mb-0.5">
+                {item.icon}
+              </span>
+              <span className="text-[0.72rem] tracking-[0.12em] uppercase font-medium text-bark">
+                {item.label}
+              </span>
+              <span className="text-[0.72rem] text-sage">{item.sub}</span>
+            </>
+          );
+          return item.href ? (
+            <Link
+              key={item.label}
+              href={item.href}
+              className="flex flex-col items-center gap-1 group"
+            >
+              {body}
+              <span className="text-[0.65rem] tracking-[0.12em] uppercase text-rose opacity-0 group-hover:opacity-100 transition-opacity">
+                Mehr Infos →
+              </span>
+            </Link>
+          ) : (
+            <div key={item.label} className="flex flex-col items-center gap-1">
+              {body}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
