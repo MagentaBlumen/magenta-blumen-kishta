@@ -8,7 +8,24 @@ import { DateTime } from "luxon";
  *
  * Availability is pre-computed server-side (the seven-condition rule)
  * and passed in as `availableDates` (ISO YYYY-MM-DD). Dates not in
- * the set are rendered non-clickable with the reason on hover.
+ * the set render as disabled.
+ *
+ * Disabled-date reasons previously rendered as `title={reason}`
+ * only. `title` is a mouse-only tooltip; on a phone the entire
+ * grid of grey squares was mute. The seven conditions (cutoff,
+ * Tuesday lead, blackout, run full, horizon, closed-for-pickup,
+ * weekend min) all looked identical on touch. Fix:
+ *
+ *   - Disabled dates are now <button> elements (focusable, tappable,
+ *     AT-reachable) with `aria-disabled="true"` — they don't carry
+ *     a selection, but they do carry an explanation.
+ *   - Tap/click/focus surfaces the reason into a `role="status"`
+ *     live region below the grid. Screen readers announce it on
+ *     change; sighted phone users see it as a sentence.
+ *   - Available dates clear the reason region on click, so the
+ *     area doesn't look like a sticky error after a successful pick.
+ *   - `title` is kept for mouse users — redundant with the live
+ *     region on touch, cheap to retain.
  *
  * No new deps. Uses Luxon (already installed) for month arithmetic
  * so DST doesn't matter here and locale strings come out in de-CH.
@@ -35,7 +52,8 @@ export function CheckoutDateCalendar({
 }: {
   /** ISO YYYY-MM-DD strings for pickable dates. */
   availableDates: string[];
-  /** Optional per-date German reason for the disabled ones. Tooltip only. */
+  /** Per-date German reason for disabled dates. Rendered both as
+   *  `title` (mouse hover) and into a live region on tap/focus. */
   disabledReasons?: DisabledReason[];
   /** Current selection ISO YYYY-MM-DD, or empty. */
   value: string;
@@ -62,6 +80,14 @@ export function CheckoutDateCalendar({
 
   const [viewMonth, setViewMonth] = useState<DateTime>(initialMonth);
 
+  // Reason currently surfaced below the grid. Cleared when the user
+  // navigates between months or picks an available date, so stale
+  // text doesn't follow them around.
+  const [activeReason, setActiveReason] = useState<{
+    isoDate: string;
+    reasonDe: string;
+  } | null>(null);
+
   const today = DateTime.now().setZone(ZONE).startOf("day");
   const horizonEnd = horizonEndIso
     ? DateTime.fromISO(horizonEndIso, { zone: ZONE })
@@ -72,13 +98,30 @@ export function CheckoutDateCalendar({
   const canGoPrev = viewMonth > today.startOf("month");
   const canGoNext = viewMonth.plus({ months: 1 }) <= horizonEnd.startOf("month");
 
+  function pickAvailable(iso: string) {
+    setActiveReason(null);
+    onChange(iso);
+  }
+
+  function announceReason(iso: string, reason: string) {
+    // Toggle if the same date is tapped twice, so a second tap
+    // dismisses the sentence. Matches the "disclosure" pattern
+    // more than a "sticky error".
+    setActiveReason((prev) =>
+      prev && prev.isoDate === iso ? null : { isoDate: iso, reasonDe: reason },
+    );
+  }
+
   return (
     <div className="border border-mist bg-ivory p-4 select-none">
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <button
           type="button"
-          onClick={() => setViewMonth((m) => m.minus({ months: 1 }))}
+          onClick={() => {
+            setActiveReason(null);
+            setViewMonth((m) => m.minus({ months: 1 }));
+          }}
           disabled={!canGoPrev}
           aria-label="Vorheriger Monat"
           className="w-8 h-8 flex items-center justify-center text-bark hover:bg-cream disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -93,7 +136,10 @@ export function CheckoutDateCalendar({
         </span>
         <button
           type="button"
-          onClick={() => setViewMonth((m) => m.plus({ months: 1 }))}
+          onClick={() => {
+            setActiveReason(null);
+            setViewMonth((m) => m.plus({ months: 1 }));
+          }}
           disabled={!canGoNext}
           aria-label="Nächster Monat"
           className="w-8 h-8 flex items-center justify-center text-bark hover:bg-cream disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -127,13 +173,13 @@ export function CheckoutDateCalendar({
           const isSelected = value === iso;
           const isToday = cell.dt.hasSame(today, "day");
           const reason = reasonMap.get(iso);
+          const isActiveReason =
+            activeReason !== null && activeReason.isoDate === iso;
 
           const dayNumber = cell.dt.day;
 
           if (!inMonth) {
-            return (
-              <div key={iso} aria-hidden className="h-10" />
-            );
+            return <div key={iso} aria-hidden className="h-10" />;
           }
 
           if (isAvailable) {
@@ -143,7 +189,7 @@ export function CheckoutDateCalendar({
                 type="button"
                 role="gridcell"
                 aria-selected={isSelected}
-                onClick={() => onChange(iso)}
+                onClick={() => pickAvailable(iso)}
                 className={`h-10 text-[0.85rem] tabular-nums transition-colors ${
                   isSelected
                     ? "bg-rose text-ivory"
@@ -155,20 +201,79 @@ export function CheckoutDateCalendar({
             );
           }
 
+          // Disabled date: a focusable button that explains WHY on
+          // interaction. Not a <span>; a non-focusable element can't
+          // surface its reason to keyboard or assistive-tech users.
+          const dateLabel = cell.dt
+            .setLocale("de-CH")
+            .toFormat("cccc d. LLLL");
+          const ariaLabel = reason
+            ? `${dateLabel}: ${reason}`
+            : `${dateLabel}: nicht verfügbar`;
           return (
-            <span
+            <button
               key={iso}
+              type="button"
               role="gridcell"
               aria-disabled="true"
+              aria-label={ariaLabel}
+              data-reason-open={isActiveReason ? "true" : undefined}
               title={reason ?? undefined}
-              className={`h-10 flex items-center justify-center text-[0.85rem] tabular-nums text-sage/40 line-through cursor-not-allowed ${
-                isToday ? "ring-1 ring-inset ring-bark/20" : ""
+              onClick={() =>
+                reason
+                  ? announceReason(iso, reason)
+                  : announceReason(iso, "Dieses Datum ist nicht verfügbar.")
+              }
+              onFocus={() =>
+                reason
+                  ? setActiveReason({ isoDate: iso, reasonDe: reason })
+                  : setActiveReason({
+                      isoDate: iso,
+                      reasonDe: "Dieses Datum ist nicht verfügbar.",
+                    })
+              }
+              className={`h-10 flex items-center justify-center text-[0.85rem] tabular-nums line-through transition-colors cursor-help ${
+                isActiveReason
+                  ? "bg-cream text-bark/70 ring-1 ring-inset ring-rose/40"
+                  : "text-sage/50 hover:bg-cream/60"
+              } ${
+                isToday && !isActiveReason
+                  ? "ring-1 ring-inset ring-bark/20"
+                  : ""
               }`}
             >
               {dayNumber}
-            </span>
+            </button>
           );
         })}
+      </div>
+
+      {/* Live region: the reason for the most-recently-tapped
+          disabled date. role="status" means screen readers announce
+          the change without stealing focus. The slot is always
+          rendered (reserving vertical space) so the layout doesn't
+          jump when a reason appears or disappears. */}
+      <div
+        role="status"
+        aria-live="polite"
+        className="mt-3 min-h-[2.75rem] text-[0.85rem] leading-[1.4]"
+      >
+        {activeReason ? (
+          <p className="m-0 text-bark/80">
+            <strong className="font-semibold text-bark">
+              {DateTime.fromISO(activeReason.isoDate, { zone: ZONE })
+                .setLocale("de-CH")
+                .toFormat("cccc d. LLLL")}
+              :
+            </strong>{" "}
+            {activeReason.reasonDe}
+          </p>
+        ) : (
+          <p className="m-0 text-sage/70">
+            Tippen Sie ein graues Datum an, um zu sehen, warum es
+            nicht verfügbar ist.
+          </p>
+        )}
       </div>
     </div>
   );
