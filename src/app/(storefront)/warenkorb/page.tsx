@@ -1,8 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { inArray } from "drizzle-orm";
 import { CartLineControls } from "@/components/storefront/cart-line-controls";
 import { CheckoutProgress } from "@/components/storefront/checkout-progress";
+import { db } from "@/db/client";
+import { settings } from "@/db/schema/settings";
 import { hydrateCart } from "@/lib/cart/hydrate";
+import { readCheckoutCookie } from "@/lib/checkout/cookie";
+import { resolveZoneByPlzOrtschaft } from "@/lib/checkout/zones";
 import { getNextDeliverySlot } from "@/lib/delivery/next-slot";
 import { thumbUrl } from "@/lib/image-urls";
 import { formatChf } from "@/lib/money";
@@ -15,19 +20,49 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-// Default global minimum from delivery_zone.min_order_gross.default.
-// Per-zone minima (Brugg CHF 50) get re-checked at /kasse/lieferung
-// once the customer picks a PLZ.
-const DEFAULT_MIN_ORDER_GROSS = 40;
+// Both commercial numbers used below (`global_min_order_gross` and
+// `free_delivery_over_gross`) live in `settings`. We read them
+// server-side on every cart render so admin edits in Einstellungen
+// propagate without a redeploy.
+//
+// The zone-specific minimum (e.g. Brugg CHF 50) is used when the
+// customer's cookie carries a resolved PLZ + Ortschaft — otherwise
+// we fall back to the global min and keep the "einzelne Zonen
+// höher" hint. The authority on blocking the actual order stays
+// `reserveOrder` (rule 1 and docs/checkout-transaction.md); the
+// cart shows what to expect.
+//
+// Defensive fallbacks on both keys so an accidentally-deleted
+// settings row doesn't take the cart down: CHF 40 min + CHF 120
+// free-over are both documented in CLAUDE.md as the shop's floor
+// values and in the seed.
+const FALLBACK_MIN_ORDER_GROSS = 40;
+const FALLBACK_FREE_SHIPPING_FROM = 120;
 
-// Shown in the cart as a copy-level promise, not a number. We DO
-// know whether the subtotal already qualifies for free delivery (one
-// global threshold applies to every zone), so that branch is exact.
-// Below the threshold we deliberately show "ab Zone berechnet" rather
-// than a hardcoded CHF value — zones range CHF 8-20 and inventing a
-// midpoint confuses the total the customer sees. The real fee
-// resolves at /kasse/lieferung once PLZ + Ortschaft are known.
-const FREE_SHIPPING_FROM = 120;
+async function fetchThresholds(): Promise<{
+  globalMin: number;
+  freeFrom: number;
+}> {
+  const rows = await db
+    .select({ key: settings.key, value: settings.value })
+    .from(settings)
+    .where(
+      inArray(settings.key, [
+        "global_min_order_gross",
+        "free_delivery_over_gross",
+      ]),
+    );
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
+  const parse = (v: string | undefined, fallback: number): number => {
+    if (!v) return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  return {
+    globalMin: parse(byKey.get("global_min_order_gross"), FALLBACK_MIN_ORDER_GROSS),
+    freeFrom: parse(byKey.get("free_delivery_over_gross"), FALLBACK_FREE_SHIPPING_FROM),
+  };
+}
 
 export default async function CartPage() {
   const cart = await hydrateCart();
@@ -43,11 +78,35 @@ export default async function CartPage() {
     );
   }
 
+  // Parallel reads: thresholds (from `settings`), checkout cookie,
+  // and if the cookie has a resolved zone the zone row itself. The
+  // cart page is already force-dynamic so a direct DB read here is
+  // fine — not touching cached-storefront.ts.
+  const [{ globalMin, freeFrom }, cookie] = await Promise.all([
+    fetchThresholds(),
+    readCheckoutCookie(),
+  ]);
+
+  const resolvedZone =
+    cookie.plz && cookie.ort
+      ? await resolveZoneByPlzOrtschaft(cookie.plz, cookie.ort)
+      : null;
+
+  // The effective min is the zone's min when we know the zone, else
+  // the global default. When the zone's min < global min (shouldn't
+  // happen with the current seed but defensive), take the higher so
+  // we never advertise a lower bar than reserveOrder will enforce.
+  const zoneMinNum = resolvedZone ? Number(resolvedZone.minOrderGross) : null;
+  const effectiveMin =
+    zoneMinNum !== null && Number.isFinite(zoneMinNum)
+      ? Math.max(zoneMinNum, globalMin)
+      : globalMin;
+
   const subtotalNum = Number(cart.subtotalGross);
-  const belowMinimum = subtotalNum < DEFAULT_MIN_ORDER_GROSS;
-  const shortfall = Math.max(0, DEFAULT_MIN_ORDER_GROSS - subtotalNum);
+  const belowMinimum = subtotalNum < effectiveMin;
+  const shortfall = Math.max(0, effectiveMin - subtotalNum);
   const anySoldOut = cart.lines.some((l) => !l.isAvailable);
-  const qualifiesFreeShipping = subtotalNum >= FREE_SHIPPING_FROM;
+  const qualifiesFreeShipping = subtotalNum >= freeFrom;
   const nextSlot = getNextDeliverySlot();
 
   return (
@@ -90,6 +149,8 @@ export default async function CartPage() {
           qualifiesFreeShipping={qualifiesFreeShipping}
           belowMinimum={belowMinimum}
           shortfall={shortfall}
+          minOrder={effectiveMin}
+          zoneName={resolvedZone ? resolvedZone.zoneNameDe : null}
           anySoldOut={anySoldOut}
           nextSlotLabel={
             nextSlot ? `${nextSlot.dayLabel}, ${nextSlot.timeLabel}` : null
@@ -180,6 +241,8 @@ function CartSummary({
   qualifiesFreeShipping,
   belowMinimum,
   shortfall,
+  minOrder,
+  zoneName,
   anySoldOut,
   nextSlotLabel,
 }: {
@@ -187,6 +250,10 @@ function CartSummary({
   qualifiesFreeShipping: boolean;
   belowMinimum: boolean;
   shortfall: number;
+  /** Effective minimum CHF — either the zone's or the global default. */
+  minOrder: number;
+  /** Zone name to surface in the "below min" message, when known. */
+  zoneName: string | null;
   anySoldOut: boolean;
   nextSlotLabel: string | null;
 }) {
@@ -244,8 +311,19 @@ function CartSummary({
 
         {belowMinimum ? (
           <div className="px-4 py-3 bg-ivory/15 text-ivory text-[13px] leading-[1.5]">
-            Mindestbestellwert CHF {DEFAULT_MIN_ORDER_GROSS}.{" "}
-            Fehlt noch {formatChf(shortfall.toFixed(2))}.
+            {zoneName ? (
+              <>
+                Mindestbestellwert für Zone{" "}
+                <strong className="font-semibold">{zoneName}</strong>:{" "}
+                {formatChf(minOrder.toFixed(2))}. Fehlt noch{" "}
+                {formatChf(shortfall.toFixed(2))}.
+              </>
+            ) : (
+              <>
+                Mindestbestellwert {formatChf(minOrder.toFixed(2))}. Fehlt
+                noch {formatChf(shortfall.toFixed(2))}.
+              </>
+            )}
           </div>
         ) : anySoldOut ? (
           <div className="px-4 py-3 bg-ivory/15 text-ivory text-[13px] leading-[1.5]">
@@ -318,7 +396,13 @@ function CartSummary({
             Karte
           </span>
         </span>
-        <span>In einzelnen Zonen gilt ein höherer Mindestbestellwert.</span>
+        {/* Only show the zone-variance hint when we DON'T know the
+            zone yet. Once the customer has resolved a specific zone
+            (via DeliveryCheck or /kasse/lieferung), the message
+            above is already zone-specific and the hint is noise. */}
+        {!zoneName && (
+          <span>In einzelnen Zonen gilt ein höherer Mindestbestellwert.</span>
+        )}
       </div>
     </aside>
   );
