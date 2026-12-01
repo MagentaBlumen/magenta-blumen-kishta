@@ -12,6 +12,9 @@ export type ProductCardData = {
   variantPrices: string[];
   /** Optional pill in the top-left corner. "Neu", "Bestseller", etc. */
   tag?: string | null;
+  /** Used by the category listing for `?sort=neu` ordering. Not
+   *  rendered — the card itself ignores it. */
+  createdAt?: Date;
 };
 
 /**

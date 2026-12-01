@@ -174,6 +174,7 @@ export function getProductsInCategory(categoryId: number, categorySlug: string) 
               nameDe: product.nameDe,
               pricingMode: product.pricingMode,
               isAvailable: product.isAvailable,
+              createdAt: product.createdAt,
             })
             .from(product)
             .innerJoin(productCategory, eq(productCategory.productId, product.id))
@@ -391,6 +392,10 @@ async function enrichProducts(
     nameDe: string;
     pricingMode: "variant" | "per_unit" | "enquiry";
     isAvailable: boolean;
+    /** Optional: when present, passed through to ProductCardData so
+     *  the category page can offer `?sort=neu`. The product-card UI
+     *  itself ignores the field. */
+    createdAt?: Date;
   }>,
 ): Promise<ProductCardData[]> {
   if (products.length === 0) return [];
@@ -440,6 +445,7 @@ async function enrichProducts(
       imageUrl: img?.url ?? null,
       imageAlt: img?.altDe ?? null,
       variantPrices: variantsFor.get(p.id) ?? [],
+      createdAt: p.createdAt,
     };
   });
 }
