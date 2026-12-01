@@ -94,9 +94,26 @@ export default async function BestellungenPage(props: {
 
   const today = todayZ();
   const todayIso = today.toISODate() ?? "";
-  const fromIso =
+
+  // Accept `?tag=YYYY-MM-DD` as the requested day — shape-validated
+  // only. The kalender deep-links by date, and the previous guard
+  // (`datesWithOrders.includes(sp.tag)`) silently discarded any tag
+  // outside the -7 / +60 window, so clicking a Nov date from the
+  // December kalender fell back to today. Trust the shape; the
+  // range below is widened to include the requested tag.
+  const requestedTag =
+    sp.tag && /^\d{4}-\d{2}-\d{2}$/.test(sp.tag) ? sp.tag : null;
+
+  // Default -7 / +60 window, widened in either direction when the
+  // requested tag sits outside it. The widening is per-request so
+  // the normal case (viewing today) still queries the small window.
+  let fromIso =
     today.minus({ days: RANGE_PAST_DAYS }).toISODate() ?? todayIso;
-  const toIso = today.plus({ days: RANGE_FUTURE_DAYS }).toISODate() ?? todayIso;
+  let toIso = today.plus({ days: RANGE_FUTURE_DAYS }).toISODate() ?? todayIso;
+  if (requestedTag) {
+    if (requestedTag < fromIso) fromIso = requestedTag;
+    if (requestedTag > toIso) toIso = requestedTag;
+  }
 
   const orders = await fetchActionableOrdersInRange(fromIso, toIso);
 
@@ -111,15 +128,21 @@ export default async function BestellungenPage(props: {
     .filter((k) => k !== "unbekannt")
     .sort();
 
+  // Current day: requested tag wins (even if it has no orders — the
+  // kalender's "jump to this day" expectation holds). Otherwise fall
+  // back to today or the next day that has orders.
   const currentIso =
-    sp.tag && datesWithOrders.includes(sp.tag)
-      ? sp.tag
-      : datesWithOrders.includes(todayIso)
-        ? todayIso
-        : datesWithOrders[0] ?? todayIso;
+    requestedTag ??
+    (datesWithOrders.includes(todayIso)
+      ? todayIso
+      : datesWithOrders[0] ?? todayIso);
 
+  // The day-tab strip shows days-with-orders + today + the current
+  // selection (which may itself be empty but navigated-to). Sorting
+  // keeps the ISO order stable across chronology.
   const allDays = new Set<string>(datesWithOrders);
   allDays.add(todayIso);
+  allDays.add(currentIso);
   const days: DayTab[] = Array.from(allDays)
     .sort()
     .map((iso) => ({
