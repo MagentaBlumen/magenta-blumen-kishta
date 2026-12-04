@@ -2,12 +2,17 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ProductCard, type ProductCardData } from "@/components/storefront/product-card";
+import { WunschTile } from "@/components/storefront/wunsch-tile";
 import { minPrice } from "@/lib/money";
 import {
-  getCategoriesByKind,
   getCategoryBySlug,
   getProductsInCategory,
 } from "@/lib/cached-storefront";
+import {
+  getFacetConfig,
+  getProductsWithFacetsForOccasion,
+} from "@/lib/catalogue/facets";
+import { OccasionShop } from "./_components/occasion-shop";
 
 export const revalidate = 300;
 
@@ -19,7 +24,7 @@ const PAGE_SIZE = 24;
 
 type PageProps = {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ sort?: string; page?: string }>;
+  searchParams: Promise<Record<string, string | undefined>>;
 };
 
 /**
@@ -49,6 +54,24 @@ function parsePage(raw: string | undefined): number {
   return Math.floor(n);
 }
 
+/** Split a comma-separated URL value into clean ids. */
+function parseList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Server-side sort for occasion pages (initial order before the
+ *  client component takes over). */
+type OccasionSortKey = "empfohlen" | "preis-auf" | "preis-ab";
+function parseOccasionSort(raw: string | undefined): OccasionSortKey {
+  if (raw === "preis-auf" || raw === "preis-ab" || raw === "empfohlen")
+    return raw;
+  return "empfohlen";
+}
+
 export async function generateMetadata({
   params,
   searchParams,
@@ -58,31 +81,32 @@ export async function generateMetadata({
   const cat = await getCategoryBySlug(slug);
   if (!cat) return { title: "Kategorie nicht gefunden" };
 
-  const sort = parseSort(sp.sort);
-  const page = parsePage(sp.page);
-  const isVariant = sort !== DEFAULT_SORT || page > 1;
+  // The variant guard was built for range pages (sort + page); keep
+  // the same noindex-for-variants rule for both page kinds. Any query
+  // param present on an occasion page (anlass, saison, farbe, preis,
+  // verfuegbar, sort) means a filtered variant — not for Google.
+  const isRangeVariant =
+    parseSort(sp.sort) !== DEFAULT_SORT || parsePage(sp.page) > 1;
+  const hasOccasionFilter =
+    cat.kind === "occasion" &&
+    (sp.anlass || sp.saison || sp.farbe || sp.preis || sp.verfuegbar || sp.sort);
+  const isVariant = cat.kind === "range" ? isRangeVariant : !!hasOccasionFilter;
 
   const kind = cat.kind === "occasion" ? "Anlass" : "Sortiment";
   return {
     title: cat.nameDe,
     description: `${cat.nameDe} · ${kind} bei Magenta Blumen. Blumen aus Neuenhof, Lieferung im Aargau.`,
-    // Every sort / page variant canonicalises back to the base URL
-    // so Google doesn't index a dozen near-duplicates per category.
     alternates: { canonical: `/kategorie/${slug}` },
-    // Sorted or paginated views are explicitly non-indexable. They
-    // stay followable so the crawler can still reach every product.
     robots: isVariant ? { index: false, follow: true } : undefined,
   };
 }
 
 /**
- * Sort cards per the URL's `?sort=`. Rules:
+ * Range-page sort. Rules:
  *   - "neu" (default): newest first by `createdAt`, stable fallback
  *     to slug.
  *   - "preis-auf" / "preis-ab": by the cheapest available variant
- *     price. **Enquiry-priced products land LAST in both directions
- *     rather than guessing a value for them** — see task 22's
- *     "Sorting a mix of pricing modes" rule.
+ *     price. Enquiry-priced products land LAST in both directions.
  */
 function sortCards(cards: ProductCardData[], sort: SortKey): ProductCardData[] {
   const copy = cards.slice();
@@ -98,7 +122,6 @@ function sortCards(cards: ProductCardData[], sort: SortKey): ProductCardData[] {
   copy.sort((a, b) => {
     const pa = cheapestPrice(a);
     const pb = cheapestPrice(b);
-    // Enquiry-priced (no number) go to the bottom in either direction.
     if (pa === null && pb === null) return a.slug.localeCompare(b.slug);
     if (pa === null) return 1;
     if (pb === null) return -1;
@@ -115,11 +138,7 @@ function cheapestPrice(p: ProductCardData): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/**
- * Build a URL for the same category with different `sort` / `page`
- * values. Omit defaults so the base URL stays canonical-shaped
- * (`/kategorie/<slug>` rather than `/kategorie/<slug>?sort=neu&page=1`).
- */
+/** Range-page URL builder (omits defaults). */
 function categoryUrl(slug: string, sort: SortKey, page: number): string {
   const params = new URLSearchParams();
   if (sort !== DEFAULT_SORT) params.set("sort", sort);
@@ -131,39 +150,29 @@ function categoryUrl(slug: string, sort: SortKey, page: number): string {
 export default async function CategoryPage({ params, searchParams }: PageProps) {
   const { slug } = await params;
   const sp = await searchParams;
-  const sort = parseSort(sp.sort);
-  const requestedPage = parsePage(sp.page);
 
   const cat = await getCategoryBySlug(slug);
   if (!cat) notFound();
 
-  const allCards = await getProductsInCategory(cat.id, cat.slug);
   const heroImage = CATEGORY_HERO_IMAGES[cat.slug] ?? CATEGORY_HERO_FALLBACK;
   const eyebrow = cat.kind === "occasion" ? "Nach Anlass" : "Nach Sortiment";
-
-  // Enrich cards with the "Heute lieferbar / Auf Anfrage" tag the
-  // product card renders in its top-left corner.
-  const enriched = allCards.map((p) => {
-    let tag: string | null = null;
-    if (p.pricingMode === "enquiry") tag = "Auf Anfrage";
-    else if (p.isAvailable) tag = "Heute lieferbar";
-    return { ...p, tag };
-  });
-
-  const sorted = sortCards(enriched, sort);
-  const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
-  // Clamp requestedPage so a stale `?page=99` doesn't 404 when the
-  // catalogue shrinks. Last page is used instead.
-  const page = Math.min(requestedPage, totalPages);
-  const startIdx = (page - 1) * PAGE_SIZE;
-  const pageCards = sorted.slice(startIdx, startIdx + PAGE_SIZE);
-
-  // Occasion chip row: only on occasion-kind pages. Fetch ALL occasion
-  // categories so the chips can switch between them.
-  const occasionChips =
-    cat.kind === "occasion" ? await getCategoriesByKind("occasion") : [];
-
   const { titleMain, titleItalic } = splitTitle(cat.nameDe);
+
+  // Branch on kind. Occasion pages get the new filter sidebar;
+  // range pages keep the existing sort + pagination flow until the
+  // design pattern crosses over.
+  const content =
+    cat.kind === "occasion" ? (
+      <OccasionPageBody
+        categorySlug={cat.slug}
+        searchParams={sp}
+      />
+    ) : (
+      <RangePageBody
+        categorySlug={cat.slug}
+        searchParams={sp}
+      />
+    );
 
   return (
     <>
@@ -193,6 +202,17 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
               Startseite
             </Link>
             <span aria-hidden>/</span>
+            {cat.kind === "occasion" && cat.slug !== "alle-anlaesse" && (
+              <>
+                <Link
+                  href="/kategorie/alle-anlaesse"
+                  className="hover:text-ivory transition-colors"
+                >
+                  Alle Anlässe
+                </Link>
+                <span aria-hidden>/</span>
+              </>
+            )}
             <span aria-current="page" className="text-ivory">
               {cat.nameDe}
             </span>
@@ -248,112 +268,159 @@ export default async function CategoryPage({ params, searchParams }: PageProps) 
         </div>
       </section>
 
-      <main className="max-w-[1280px] mx-auto px-4 lg:px-8 py-10 lg:py-12 flex flex-col gap-10">
-        {/* Occasion chips — only on occasion pages */}
-        {occasionChips.length > 0 && (
-          <nav aria-label="Anlass wählen" className="flex flex-wrap gap-2">
-            {occasionChips.map((c) => {
-              const active = c.slug === cat.slug;
-              return (
-                <Link
-                  key={c.slug}
-                  href={`/kategorie/${c.slug}`}
-                  aria-current={active ? "page" : undefined}
-                  className={`inline-flex items-center h-11 px-5 rounded-full border text-[14px] transition-colors ${
-                    active
-                      ? "bg-bark border-bark text-ivory font-semibold"
-                      : "border-bark/20 text-bark/70 font-medium hover:border-bark hover:text-bark"
-                  }`}
-                >
-                  {c.nameDe}
-                </Link>
-              );
-            })}
-          </nav>
-        )}
-
-        {sorted.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-mist p-12 text-center text-sage text-[0.9rem] max-w-2xl mx-auto">
-            Zurzeit keine Produkte in dieser Kategorie — bitte rufen Sie uns
-            an, wir helfen gern:{" "}
-            <a href="tel:+41565565609" className="text-rose hover:underline">
-              056 556 56 09
-            </a>
-            .
-          </div>
-        ) : (
-          <div className="flex flex-col gap-10">
-            {/* Sort toolbar — URL-driven so a sorted page is
-                linkable, bookmarkable, reload-safe. */}
-            <div className="flex flex-wrap items-center justify-between gap-3 py-4 border-t border-b border-mist">
-              <p className="m-0 text-[14px] text-bark/70">
-                <strong className="font-semibold text-bark">
-                  {sorted.length}
-                </strong>{" "}
-                {sorted.length === 1 ? "Produkt" : "Produkte"}
-                {totalPages > 1 && (
-                  <>
-                    {" "}· Seite {page} von {totalPages}
-                  </>
-                )}
-              </p>
-              <nav
-                aria-label="Sortieren"
-                className="flex flex-wrap items-center gap-1"
-              >
-                <span className="text-[14px] text-bark/70 mr-2">
-                  Sortieren:
-                </span>
-                <SortLink
-                  label="Neueste zuerst"
-                  href={categoryUrl(cat.slug, "neu", 1)}
-                  active={sort === "neu"}
-                />
-                <SortLink
-                  label="Preis aufsteigend"
-                  href={categoryUrl(cat.slug, "preis-auf", 1)}
-                  active={sort === "preis-auf"}
-                />
-                <SortLink
-                  label="Preis absteigend"
-                  href={categoryUrl(cat.slug, "preis-ab", 1)}
-                  active={sort === "preis-ab"}
-                />
-              </nav>
-            </div>
-
-            <ul className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-10 list-none m-0 p-0">
-              {pageCards.map((p) => (
-                <li key={p.slug}>
-                  <ProductCard product={p} />
-                </li>
-              ))}
-              {/* Wunschstrauss CTA on every page. Deleting
-                  category-browser.tsx took its "oder anrufen" CTA
-                  with it; this tile carries the tel: link forward.
-                  Hiding it on all but the last page meant a
-                  paginated category had no "Nichts Passendes dabei?"
-                  prompt visible, which was the whole point of the
-                  original CTA. */}
-              <li>
-                <WunschTile />
-              </li>
-            </ul>
-
-            {totalPages > 1 && (
-              <Pagination
-                slug={cat.slug}
-                sort={sort}
-                page={page}
-                totalPages={totalPages}
-              />
-            )}
-          </div>
-        )}
+      <main className="max-w-[1280px] mx-auto px-4 lg:px-8 py-10 lg:py-12">
+        {content}
       </main>
     </>
   );
 }
+
+/* ---------- Occasion-page body ---------- */
+
+async function OccasionPageBody({
+  categorySlug,
+  searchParams: sp,
+}: {
+  categorySlug: string;
+  searchParams: Record<string, string | undefined>;
+}) {
+  const [facets, products] = await Promise.all([
+    getFacetConfig(),
+    getProductsWithFacetsForOccasion(categorySlug),
+  ]);
+
+  const lockedOccasion =
+    categorySlug === "alle-anlaesse" ? null : categorySlug;
+
+  // Initial URL state: parsed server-side so the first paint of the
+  // client component matches what the URL asks for.
+  const initialSelections: Partial<
+    Record<"anlass" | "saison" | "farbe" | "preis" | "verfuegbar", string[]>
+  > = {
+    anlass: parseList(sp.anlass),
+    saison: parseList(sp.saison),
+    farbe: parseList(sp.farbe),
+    preis: parseList(sp.preis),
+    verfuegbar: parseList(sp.verfuegbar),
+  };
+
+  return (
+    <OccasionShop
+      products={products}
+      occasions={facets.occasions}
+      seasons={facets.seasons}
+      colours={facets.colours}
+      priceBuckets={facets.priceBuckets}
+      lockedOccasion={lockedOccasion}
+      wunschTile={<WunschTile />}
+      initialSelections={initialSelections}
+      initialSort={parseOccasionSort(sp.sort)}
+    />
+  );
+}
+
+/* ---------- Range-page body (unchanged behaviour) ---------- */
+
+async function RangePageBody({
+  categorySlug,
+  searchParams: sp,
+}: {
+  categorySlug: string;
+  searchParams: Record<string, string | undefined>;
+}) {
+  const cat = await getCategoryBySlug(categorySlug);
+  if (!cat) return null;
+
+  const sort = parseSort(sp.sort);
+  const requestedPage = parsePage(sp.page);
+
+  const allCards = await getProductsInCategory(cat.id, cat.slug);
+
+  const enriched = allCards.map((p) => {
+    let tag: string | null = null;
+    if (p.pricingMode === "enquiry") tag = "Auf Anfrage";
+    else if (p.isAvailable) tag = "Heute lieferbar";
+    return { ...p, tag };
+  });
+
+  const sorted = sortCards(enriched, sort);
+  const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const page = Math.min(requestedPage, totalPages);
+  const startIdx = (page - 1) * PAGE_SIZE;
+  const pageCards = sorted.slice(startIdx, startIdx + PAGE_SIZE);
+
+  if (sorted.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-mist p-12 text-center text-sage text-[0.9rem] max-w-2xl mx-auto">
+        Zurzeit keine Produkte in dieser Kategorie — bitte rufen Sie uns an,
+        wir helfen gern:{" "}
+        <a href="tel:+41565565609" className="text-rose hover:underline">
+          056 556 56 09
+        </a>
+        .
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-10">
+      <div className="flex flex-wrap items-center justify-between gap-3 py-4 border-t border-b border-mist">
+        <p className="m-0 text-[14px] text-bark/70">
+          <strong className="font-semibold text-bark">{sorted.length}</strong>{" "}
+          {sorted.length === 1 ? "Produkt" : "Produkte"}
+          {totalPages > 1 && (
+            <>
+              {" "}· Seite {page} von {totalPages}
+            </>
+          )}
+        </p>
+        <nav
+          aria-label="Sortieren"
+          className="flex flex-wrap items-center gap-1"
+        >
+          <span className="text-[14px] text-bark/70 mr-2">Sortieren:</span>
+          <SortLink
+            label="Neueste zuerst"
+            href={categoryUrl(cat.slug, "neu", 1)}
+            active={sort === "neu"}
+          />
+          <SortLink
+            label="Preis aufsteigend"
+            href={categoryUrl(cat.slug, "preis-auf", 1)}
+            active={sort === "preis-auf"}
+          />
+          <SortLink
+            label="Preis absteigend"
+            href={categoryUrl(cat.slug, "preis-ab", 1)}
+            active={sort === "preis-ab"}
+          />
+        </nav>
+      </div>
+
+      <ul className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-10 list-none m-0 p-0">
+        {pageCards.map((p) => (
+          <li key={p.slug}>
+            <ProductCard product={p} />
+          </li>
+        ))}
+        <li>
+          <WunschTile />
+        </li>
+      </ul>
+
+      {totalPages > 1 && (
+        <Pagination
+          slug={cat.slug}
+          sort={sort}
+          page={page}
+          totalPages={totalPages}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ---------- Range-page helpers ---------- */
 
 function SortLink({
   label,
@@ -390,9 +457,6 @@ function Pagination({
   page: number;
   totalPages: number;
 }) {
-  // Window of 5 visible numbered links around `page`. Clamped to
-  // the valid range so the first / last page always show numbers,
-  // not gaps.
   const window = 2;
   const start = Math.max(1, Math.min(page - window, totalPages - 2 * window));
   const end = Math.min(totalPages, start + 2 * window);
@@ -491,39 +555,6 @@ function Pagination({
   );
 }
 
-function WunschTile() {
-  return (
-    <div className="flex flex-col justify-between gap-6 p-7 rounded bg-rose text-ivory h-full min-h-[360px]">
-      <div className="flex flex-col gap-3.5">
-        <span className="text-[12px] font-semibold tracking-[0.12em] uppercase opacity-85">
-          Nach Wunsch
-        </span>
-        <span className="font-display text-[1.8rem] leading-[1.15] font-light">
-          Nichts Passendes <em className="italic">dabei?</em>
-        </span>
-        <span className="text-[15px] leading-[1.6] opacity-95">
-          Sagen Sie uns Anlass, Farben und Budget — wir binden Ihren Strauss
-          von Hand.
-        </span>
-      </div>
-      <div className="flex flex-col gap-2.5">
-        <Link
-          href="tel:+41565565609"
-          className="inline-flex items-center justify-center h-12 rounded bg-ivory text-bark font-semibold text-[15px] hover:text-rose transition-colors"
-        >
-          Wunschstrauss anfragen
-        </Link>
-        <a
-          href="tel:+41565565609"
-          className="text-center text-[14px] text-ivory/95 underline hover:opacity-80"
-        >
-          oder anrufen: 056 556 56 09
-        </a>
-      </div>
-    </div>
-  );
-}
-
 function splitTitle(name: string): { titleMain: string; titleItalic: string | null } {
   const trimmed = name.trim();
   const words = trimmed.split(/\s+/);
@@ -539,7 +570,6 @@ function splitTitle(name: string): { titleMain: string; titleItalic: string | nu
     }
   }
 
-  // Fallback: emphasise the last word only.
   const last = words.pop() ?? "";
   return { titleMain: words.join(" "), titleItalic: last };
 }
